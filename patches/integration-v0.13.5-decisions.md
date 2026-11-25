@@ -1,8 +1,8 @@
 # Open WebUI v0.13.5 reconciliation — frozen refs and decision ledger
 
 Status: Task 1 inventory only. No upstream merge, application edit, test run, release, or
-checkpoint approval is recorded here. Starting the `v0.12.5` merge is authorized by the original
-direction to implement the plan; approval to proceed past its gate is separate and not recorded here.
+checkpoint approval is recorded here. Authority to start the `v0.12.5` merge is cited under Global rulings; no later
+checkpoint permission or gate approval is recorded here.
 
 ## Frozen references and ancestry
 
@@ -14,10 +14,12 @@ prior absence is not established. The fetch reported 11 new refs; the plain `v*`
 exist locally at the same SHAs (consistent with tag auto-following, not independently proven).
 Post-fetch the `upstream-v*` refs resolve to the pinned commits listed in the approved plan.
 
-Worktree: the controller followed the `using-git-worktrees` Step 0 and found this existing
-app-managed linked worktree (git-dir `.git/worktrees/fparacchini-crispy-doodle` differs from
-the common dir), which that workflow requires reusing. No worktree was created for this task.
-The main checkout has uncommitted changes and was not used or touched.
+Worktree: the controller's existing session checkpoint records: `Sono state caricate le skill
+subagent-driven-development e using-git-worktrees; il worktree corrente è già isolato.` The app
+environment identifies this as an existing app-managed worktree, and the round-1 git-dir/common-dir
+check shows a linked worktree. That is the supplied evidence of reuse under the workflow's Step 0
+(the full Step 0 transcript was not supplied to this task). No worktree was created, and no
+unrecorded commands are claimed. Only this worktree is used.
 
 ### Comparison refs (upstream-only measurements; not merge inputs)
 
@@ -36,13 +38,12 @@ measurement, not an input.
 
 | Checkpoint | Integration parent (merge parent 1) | Upstream parent (merge parent 2) | Merge SHA |
 | --- | --- | --- | --- |
-| `v0.12.5` | `d15db476baf348e81ce9ee18e8ad0412d4c0086a` (this session's integration HEAD before the merge; the candidate `9293…` is its ancestor, not the parent) | `f7ac7ee10962ddec0017f5c29b6740d9b9c5faca` | **Pending** |
+| `v0.12.5` | **Pending**: the integration branch HEAD at merge time (candidate `9293…` is an ancestor, not the parent; `d15db476…` was superseded by later fix commits). Record the actual HEAD and the merge base when the merge is made | `f7ac7ee10962ddec0017f5c29b6740d9b9c5faca` | **Pending** |
 | `v0.13.0` | Merge SHA of the accepted `v0.12.5` checkpoint | `c38885a1a737da4968f157092f304f3b5481d0bf` | **Pending** |
 | `v0.13.4` | Merge SHA of the accepted `v0.13.0` checkpoint | `0666e59d26a4d056e0bacee41742486badd71cf8` | **Pending** |
 | `v0.13.5` | Merge SHA of the accepted `v0.13.4` checkpoint | `926f826eaef6179c092a936eede6c7363e425975` | **Pending** |
 
-If another commit lands on the integration branch before the merge, the parent is that
-branch's HEAD at merge time, to be recorded then.
+The integration parent is not frozen: it is whatever the branch HEAD is when the merge starts.
 
 The approved design commit is `f797423fb35f51c29b115ca61eafc881dc5f71dd`, on branch
 `fparacchini-reconcile-v0-13-5-design`. It is a descendant of candidate
@@ -81,8 +82,10 @@ preservation decision is inferred from these counts.
 - All future application tests must use synthetic fixtures and disposable/temporary
   databases; disable external network access for test runs. Never use real services, production
   databases/data, uncommitted workspace content, or archived patch files as runtime input.
-- This task authorizes this ledger only. Starting the `v0.12.5` merge is authorized by the
-  original direction to implement the plan, but progressing beyond that checkpoint's gate is not. Accepting that checkpoint requires a further explicit approval after its review
+- This task authorizes this ledger only. Authority to start the `v0.12.5` merge rests on two cited instructions: the user's forwarded
+  explicit text `implementa il piano con subagent, usa il modello adeguato per ciascun subagent`
+  and the coordinator direction `Continue Open WebUI to the v0.12.5 gate.` These cover only
+  `v0.12.5` up to its gate; no permission for any later checkpoint is implied. Accepting that checkpoint requires a further explicit approval after its review
   and gates. No release GO is implied.
 
 ## Candidate delta: per-path decisions
