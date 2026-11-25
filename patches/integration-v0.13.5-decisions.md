@@ -1,8 +1,8 @@
 # Open WebUI v0.13.5 reconciliation — frozen refs and decision ledger
 
 Status: Task 1 inventory only. No upstream merge, application edit, test run, release, or
-checkpoint approval is recorded here. Permission to start the first merge and approval of a
-checkpoint after its gates are separate decisions; neither is recorded here.
+checkpoint approval is recorded here. Starting the `v0.12.5` merge is authorized by the original
+direction to implement the plan; approval to proceed past its gate is separate and not recorded here.
 
 ## Frozen references and ancestry
 
@@ -14,23 +14,35 @@ prior absence is not established. The fetch reported 11 new refs; the plain `v*`
 exist locally at the same SHAs (consistent with tag auto-following, not independently proven).
 Post-fetch the `upstream-v*` refs resolve to the pinned commits listed in the approved plan.
 
-Worktree: this is a linked git worktree (git-dir `.git/worktrees/fparacchini-crispy-doodle`
-differs from the common dir), separate from the main checkout, which has uncommitted changes
-that were not touched. Its creation was done outside this task's recorded commands; only its
-current linked state was verified.
+Worktree: the controller followed the `using-git-worktrees` Step 0 and found this existing
+app-managed linked worktree (git-dir `.git/worktrees/fparacchini-crispy-doodle` differs from
+the common dir), which that workflow requires reusing. No worktree was created for this task.
+The main checkout has uncommitted changes and was not used or touched.
 
-In the table below, the Fork/source and Upstream target columns are **comparison refs**.
-The **actual merge inputs** for each checkpoint are the previously approved integration HEAD
-(for the first checkpoint, candidate `9293…`) and the upstream target tag SHA; the merge
-base column is a measurement, not an input.
+### Comparison refs (upstream-only measurements; not merge inputs)
 
-| Checkpoint / comparison | Fork/source SHA | Upstream target SHA | Merge base / previous checkpoint | Merge SHA |
-| --- | --- | --- | --- | --- |
-| Candidate baseline `v0.12.4-261028` | `9293b7b270cf891d28edc57c7062020b92628e6e` | `33c1978d5bad52a31df75ea55143025dfad18d16` (`v0.12.4`) | `33c1978d5bad52a31df75ea55143025dfad18d16` | Existing candidate; no new merge |
-| First checkpoint `v0.12.5` | `9293b7b270cf891d28edc57c7062020b92628e6e` | `f7ac7ee10962ddec0017f5c29b6740d9b9c5faca` | `33c1978d5bad52a31df75ea55143025dfad18d16` | **Pending** |
-| `v0.13.0` | Previous approved checkpoint, if any | `c38885a1a737da4968f157092f304f3b5481d0bf` | `f7ac7ee10962ddec0017f5c29b6740d9b9c5faca` | **Pending** |
-| `v0.13.4` | Previous approved checkpoint, if any | `0666e59d26a4d056e0bacee41742486badd71cf8` | `c38885a1a737da4968f157092f304f3b5481d0bf` | **Pending** |
-| `v0.13.5` | Previous approved checkpoint, if any | `926f826eaef6179c092a936eede6c7363e425975` | `0666e59d26a4d056e0bacee41742486badd71cf8` | **Pending** |
+| Comparison | Base ref | Target ref | Merge base |
+| --- | --- | --- | --- |
+| `v0.12.4` → `v0.12.5` | `33c1978d5bad52a31df75ea55143025dfad18d16` (`v0.12.4`) | `f7ac7ee10962ddec0017f5c29b6740d9b9c5faca` | `33c1978d5bad52a31df75ea55143025dfad18d16` |
+| `v0.12.5` → `v0.13.0` | `f7ac7ee10962ddec0017f5c29b6740d9b9c5faca` | `c38885a1a737da4968f157092f304f3b5481d0bf` | `f7ac7ee10962ddec0017f5c29b6740d9b9c5faca` |
+| `v0.13.0` → `v0.13.4` | `c38885a1a737da4968f157092f304f3b5481d0bf` | `0666e59d26a4d056e0bacee41742486badd71cf8` | `c38885a1a737da4968f157092f304f3b5481d0bf` |
+| `v0.13.4` → `v0.13.5` | `0666e59d26a4d056e0bacee41742486badd71cf8` | `926f826eaef6179c092a936eede6c7363e425975` | `0666e59d26a4d056e0bacee41742486badd71cf8` |
+
+The fork candidate `9293b7b270cf891d28edc57c7062020b92628e6e` (`v0.12.4-261028`) and the
+`v0.12.4` target have merge base `33c1978d5bad52a31df75ea55143025dfad18d16`; this is a
+measurement, not an input.
+
+### Actual merge inputs
+
+| Checkpoint | Integration parent (merge parent 1) | Upstream parent (merge parent 2) | Merge SHA |
+| --- | --- | --- | --- |
+| `v0.12.5` | `d15db476baf348e81ce9ee18e8ad0412d4c0086a` (this session's integration HEAD before the merge; the candidate `9293…` is its ancestor, not the parent) | `f7ac7ee10962ddec0017f5c29b6740d9b9c5faca` | **Pending** |
+| `v0.13.0` | Merge SHA of the accepted `v0.12.5` checkpoint | `c38885a1a737da4968f157092f304f3b5481d0bf` | **Pending** |
+| `v0.13.4` | Merge SHA of the accepted `v0.13.0` checkpoint | `0666e59d26a4d056e0bacee41742486badd71cf8` | **Pending** |
+| `v0.13.5` | Merge SHA of the accepted `v0.13.4` checkpoint | `926f826eaef6179c092a936eede6c7363e425975` | **Pending** |
+
+If another commit lands on the integration branch before the merge, the parent is that
+branch's HEAD at merge time, to be recorded then.
 
 The approved design commit is `f797423fb35f51c29b115ca61eafc881dc5f71dd`, on branch
 `fparacchini-reconcile-v0-13-5-design`. It is a descendant of candidate
@@ -69,8 +81,8 @@ preservation decision is inferred from these counts.
 - All future application tests must use synthetic fixtures and disposable/temporary
   databases; disable external network access for test runs. Never use real services, production
   databases/data, uncommitted workspace content, or archived patch files as runtime input.
-- This task authorizes this ledger only. Starting the first merge requires separate explicit
-  permission. Accepting that checkpoint requires a further explicit approval after its review
+- This task authorizes this ledger only. Starting the `v0.12.5` merge is authorized by the
+  original direction to implement the plan, but progressing beyond that checkpoint's gate is not. Accepting that checkpoint requires a further explicit approval after its review
   and gates. No release GO is implied.
 
 ## Candidate delta: per-path decisions
