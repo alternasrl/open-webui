@@ -1,8 +1,8 @@
 # Design: riconciliazione progressiva GIADA con Open WebUI v0.13.5
 
 **Stato:** design approvato dall'utente il 2026-11-25, incluse le soluzioni
-successive di review. Questa sessione prepara il piano e non esegue integrazione,
-build, scansioni, pubblicazioni o deploy.
+successive di review. Il 2026-11-25 l'utente ha modificato la procedura GO:
+il GO è automatico solo dopo tutti i gate e vincolato all'hash delle evidenze.
 
 ## Intento
 
@@ -11,7 +11,7 @@ v0.13.5, conservando l'ancestry Git, le personalizzazioni non-analytics e le
 garanzie di audit, auth e compatibilità dati. L'integrazione procede per
 checkpoint verificabili: ogni checkpoint è un punto di arresto stabile e non
 implica l'approvazione del successivo. Dopo l'approvazione del design, il
-superamento dei gate di sicurezza e il GO del CISO, il flusso previsto crea le
+superamento di tutti i gate e il GO automatico legato al manifest, il flusso previsto crea le
 release nei repository `alternasrl/open-webui` e `alternasrl/giada` e pubblica
 l'immagine sul repository ACR confermato.
 
@@ -23,7 +23,7 @@ l'immagine sul repository ACR confermato.
   upstream. Si conservano le altre personalizzazioni GIADA.
 - Le release sorgente per entrambi i repository e il push dell'immagine ACR
   fanno parte del flusso futuro richiesto, ma avvengono solo dopo l'approvazione
-  del design, il superamento dei gate di sicurezza e il GO del CISO.
+  del design, il superamento di tutti i gate e il GO automatico legato al manifest.
 - Questa revisione produce solo il design: non effettua release, tag, push,
   deploy, test, modifiche applicative o migrazioni.
 - `v0.13.4` è confermato dall'utente come checkpoint obbligatorio prima di
@@ -136,7 +136,7 @@ vanno ricontrollate contro i tree dei nuovi target.
   decisione che cambia il comportamento/dato preservato.
 - Verificare audit, migrazioni, auth, MCP/retrieval, frontend e build usando
   esclusivamente fixture, mock e database temporanei isolati.
-- Dopo il GO CISO e tutti i gate, rilasciare le revisioni concordate su entrambi
+- Dopo tutti i gate e il GO automatico, rilasciare le revisioni concordate su entrambi
   i repository e pubblicare su ACR l'immagine corrispondente al build verificato.
 
 **Non-obiettivi**
@@ -312,7 +312,7 @@ Prima e dopo ciascun merge:
 - `git diff --check` pulito al termine di ogni checkpoint. Nessuna connessione
   a servizi, DB, provider o infrastruttura reali.
 
-### Evidenze SDLC sicuro e valutazione GO del CISO (GIADA)
+### Evidenze SDLC sicuro e GO automatico (GIADA)
 
 Questo gate riguarda la futura preparazione della release GIADA. Prima di
 dichiarare controlli eseguiti, il builder deve
@@ -407,9 +407,11 @@ interpretare in modo permissivo.
 2. Eseguire tutte le scansioni sugli SHA e sull'immagine candidati; produrre un
    pacchetto pre-release con manifest hash, SHA, digest, report completi,
    verifiche Audit Integrity e prove dei tentativi falliti. Il pacchetto è
-   l'input della decisione CISO, non il changelog.
-3. Ottenere GO CISO esplicito con **approvatore, data e hash del pacchetto**.
-   Se uno manca o l'hash non coincide, il GO non è valido: stop.
+   l'input della verifica automatica GO, non il changelog.
+3. Generare automaticamente il record GO solo quando tutti i gate sono superati,
+   vincolandolo all'hash del manifest delle evidenze e ai relativi risultati.
+   Gate mancante, fallito o ambiguo, evidenza alterata o hash non coincidente:
+   nessun GO, stop. Il record non dichiara un'approvazione umana avvenuta.
 4. Solo dopo il GO, registrare in un commit di changelog GIADA hash del
    pacchetto, GO e riferimenti release previsti. Il commit del changelog è
    documentale e distinto dallo SHA GIADA scansionato: la release GIADA
@@ -431,7 +433,7 @@ interpretare in modo permissivo.
 
 Nella futura voce del changelog della release GIADA, nel repository
 `alternasrl/giada`, raccogliere le informazioni che consentono al CISO di
-ricostruire l'SDLC sicuro e formulare una decisione GO/NO-GO:
+ricostruire l'SDLC sicuro e verificare il GO/NO-GO automatico:
 
 - riferimenti immutabili ai sorgenti (commit/tag GIADA e Open WebUI), alla
   definizione/revisione dello script, alle due release sorgente e alla
@@ -448,14 +450,13 @@ ricostruire l'SDLC sicuro e formulare una decisione GO/NO-GO:
 - CVE effettivamente corrette, collegate alla fonte autorevole (advisory/CVE) e
   ai riferimenti di codice/build che attestano la correzione; non dedurre né
   inventare identificativi;
-- rischi e decisioni ancora aperti e valutazione esplicita del CISO, con
-  approvatore, data e condizioni, se presenti.
+- rischi e decisioni ancora aperti e record GO automatico, con hash del manifest
+  e risultati dei gate; documentare separatamente eventuali valutazioni umane.
 
 Non inventare versioni, risultati, CVE, link, tag, digest o approvazioni. Prima
-che le prove siano generate, indicare il campo come non eseguito/non disponibile;
-non pubblicare un GO automatico. Il changelog fornisce al CISO evidenze per la
-valutazione, ma non sostituisce la sua decisione. Conservare solo evidenze
-condivisibili, senza segreti o dati personali non necessari.
+che le prove siano generate, indicare il campo come non eseguito/non disponibile.
+Il GO automatico non equivale a una valutazione umana del CISO. Conservare solo
+evidenze condivisibili, senza segreti o dati personali non necessari.
 
 **Perimetro di questa fase:** la lettura delle fonti GIADA sopra è stata
 soltanto statica; nessun controllo di sicurezza viene eseguito né alcun esito
@@ -467,7 +468,7 @@ formato/sezione changelog, scanner e configurazioni nella fase successiva.
 ### Rollout e rollback (solo progettazione)
 
 - Nessun deploy è parte di questa attività. Dopo il superamento dei gate di
-  sicurezza e il GO del CISO, il flusso futuro include le release in entrambi i
+  sicurezza e il GO automatico, il flusso futuro include le release in entrambi i
   repository e la pubblicazione dell'immagine su ACR; non viene eseguito in
   questa revisione.
 - Prima di qualunque rollout futuro, il responsabile deve inventariare il motore
@@ -509,9 +510,8 @@ formato/sezione changelog, scanner e configurazioni nella fase successiva.
   deployment reale. Motore effettivo, inventario dati, finestra, destinazione
   del deploy e autorizzazione al deploy restano decisioni operative future,
   non assunzioni di questo design.
-- La soglia zero HIGH/CRITICAL è fissata; il CISO deve comunque documentare la
-  valutazione GO/NO-GO e le eventuali condizioni per finding di altra severità
-  o rischi residui, senza derogare implicitamente alle soglie.
+- La soglia zero HIGH/CRITICAL è fissata; il GO automatico non deroga alle
+  soglie né attribuisce al CISO una valutazione umana non avvenuta.
 
 ## Riferimenti storici
 

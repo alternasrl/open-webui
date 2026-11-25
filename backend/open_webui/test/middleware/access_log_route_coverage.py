@@ -85,6 +85,15 @@ REQUIRED_ACTIONS = {
     ('GET', '/ollama/v1/models/{url_idx}'): 'OLLAMA_COMPAT_MODELS_READ',
     ('GET', '/ollama/api/tags/{url_idx}'): 'OLLAMA_COMPAT_TAGS_READ',
     ('GET', '/ollama/api/version/{url_idx}'): 'OLLAMA_COMPAT_VERSION_READ',
+    # Routes mounted by upstream v0.12.5.
+    ('GET', '/api/v1/analytics/sessions'): 'ANALYTICS_SESSIONS_READ',
+    ('GET', '/api/v1/analytics/sessions/{chat_id}'): 'ANALYTICS_SESSION_READ',
+    ('GET', '/api/v1/analytics/sessions/{chat_id}/messages/{message_id}/events'): 'ANALYTICS_SESSION_EVENTS_READ',
+    ('GET', '/api/v1/analytics/sessions/{chat_id}/trace'): 'ANALYTICS_SESSION_TRACE_READ',
+    ('GET', '/api/v1/chats/{id}/search/snippet'): 'CHAT_SEARCH_SNIPPET_READ',
+    ('POST', '/api/v1/notes/{id}/pages/update'): 'NOTE_PAGES_UPDATE',
+    ('POST', '/api/v1/users/{user_id}/api_key/rotate'): 'USER_API_KEY_ROTATE',
+    ('DELETE', '/api/v1/users/{user_id}/api_key'): 'USER_API_KEY_DELETE',
 }
 
 for resource in ('functions', 'tools', 'skills', 'prompts'):

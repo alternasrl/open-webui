@@ -327,6 +327,14 @@ def test_channel_mutation_keeps_invalidation_events_and_private_audits(
             'CHAT_PARAMS_UPDATE',
             'CALENDAR_ACCESS_UPDATE',
             'INTERFACE_VISIBILITY_UPDATE',
+            'ANALYTICS_SESSIONS_READ',
+            'ANALYTICS_SESSION_READ',
+            'ANALYTICS_SESSION_EVENTS_READ',
+            'ANALYTICS_SESSION_TRACE_READ',
+            'CHAT_SEARCH_SNIPPET_READ',
+            'NOTE_PAGES_UPDATE',
+            'USER_API_KEY_ROTATE',
+            'USER_API_KEY_DELETE',
         }
     ],
 )
@@ -353,6 +361,127 @@ def test_all_appendix_a_mounted_routes_audit_auth_failure(mounted, monkeypatch, 
     assert 'email=anonymous' in records[0]
     assert 'correlation_id=request-4' in records[0]
     assert '-secret' not in records[0] + json.dumps(mounted.entries)
+
+
+def _target_user(user_id='target-user', role='user'):
+    return UserModel(
+        id=user_id,
+        email=f'{user_id}@example.com',
+        name='Target',
+        role=role,
+        last_active_at=0,
+        updated_at=0,
+        created_at=0,
+    )
+
+
+@pytest.mark.parametrize(
+    ('method', 'suffix', 'action'),
+    [('POST', 'api_key/rotate', 'USER_API_KEY_ROTATE'), ('DELETE', 'api_key', 'USER_API_KEY_DELETE')],
+)
+@pytest.mark.parametrize('protected_first_user', [False, True])
+def test_admin_user_api_key_management_audits_target_without_the_key(
+    mounted, monkeypatch, method, suffix, action, protected_first_user
+):
+    from open_webui.routers import users
+
+    monkeypatch.setattr(users.Users, 'get_user_by_id', AsyncMock(return_value=_target_user()))
+    first = _target_user('target-user' if protected_first_user else 'first-admin', 'admin')
+    monkeypatch.setattr(users.Users, 'get_first_user', AsyncMock(return_value=first))
+    monkeypatch.setattr(users.Config, 'get', AsyncMock(return_value=True))
+    monkeypatch.setattr(users, 'has_permission', AsyncMock(return_value=True))
+    monkeypatch.setattr(users, 'create_api_key', lambda: 'sk-rotated-secret')
+    persist = AsyncMock()
+    monkeypatch.setattr(users.Users, 'update_user_api_key_by_id', persist)
+    monkeypatch.setattr(users.Users, 'delete_user_api_key_by_id', persist)
+    monkeypatch.setattr(users, 'publish_event', AsyncMock())
+
+    response = _audit_wrapped_request(
+        mounted,
+        monkeypatch,
+        method,
+        f'/api/v1/users/target-user/{suffix}?token=query-secret',
+        None,
+        headers={'X-Request-ID': 'request-4'},
+    )
+    status = 403 if protected_first_user else 200
+    assert response.status_code == status
+    if not protected_first_user and method == 'POST':
+        assert response.json() == {'api_key': 'sk-rotated-secret'}
+    assert persist.await_count == (0 if protected_first_user else 1)
+    assert_event(mounted, action, status, 'user:target-user')
+    assert mounted.entries
+    dumped = mounted.logs.text + json.dumps(mounted.entries)
+    assert 'sk-rotated' not in dumped and '-secret' not in dumped
+
+
+@pytest.mark.parametrize(
+    ('path', 'boundary', 'result', 'action', 'object_ref'),
+    [
+        ('/api/v1/analytics/sessions', 'list_sessions', [], 'ANALYTICS_SESSIONS_READ', '-:-'),
+        (
+            '/api/v1/analytics/sessions/chat-target',
+            'session_messages',
+            {'messages': [{'content': 'chat-content-secret'}]},
+            'ANALYTICS_SESSION_READ',
+            'chat:chat-target',
+        ),
+        (
+            '/api/v1/analytics/sessions/chat-target/messages/message-target/events',
+            'message_events',
+            [{'content': 'chat-content-secret'}],
+            'ANALYTICS_SESSION_EVENTS_READ',
+            'chat:chat-target',
+        ),
+        (
+            '/api/v1/analytics/sessions/chat-target/trace',
+            'session_trace',
+            {'trace': 'chat-content-secret'},
+            'ANALYTICS_SESSION_TRACE_READ',
+            'chat:chat-target',
+        ),
+    ],
+)
+def test_admin_session_explorer_audits_chat_target_without_content(
+    mounted, monkeypatch, path, boundary, result, action, object_ref
+):
+    from open_webui import config
+    from open_webui.models import analytics_sessions
+
+    monkeypatch.setattr(config, 'ENABLE_ADMIN_CHAT_ACCESS', True)
+    monkeypatch.setattr(analytics_sessions, boundary, AsyncMock(return_value=result))
+    response = asyncio.run(mounted.request('GET', path + '?query=query-secret&group_id=group-secret'))
+    assert response.status_code == 200
+    assert_event(mounted, action, 200, object_ref)
+    assert '-secret' not in mounted.logs.text + json.dumps(mounted.entries)
+
+
+def test_admin_session_explorer_disabled_is_a_failed_audited_access(mounted, monkeypatch):
+    from open_webui import config
+
+    monkeypatch.setattr(config, 'ENABLE_ADMIN_CHAT_ACCESS', False)
+    response = asyncio.run(mounted.request('GET', '/api/v1/analytics/sessions/chat-target/trace'))
+    assert response.status_code == 403
+    assert_event(mounted, 'ANALYTICS_SESSION_TRACE_READ', 403, 'chat:chat-target')
+
+
+def test_chat_search_snippet_and_note_pages_never_log_text(mounted, monkeypatch):
+    from open_webui.routers import chats, notes
+
+    monkeypatch.setattr(
+        chats.Chats, 'get_chat_search_snippets', AsyncMock(return_value={'chat-target': 'chat-content-secret'})
+    )
+    response = asyncio.run(mounted.request('GET', '/api/v1/chats/chat-target/search/snippet?text=query-secret'))
+    assert response.status_code == 200
+    assert_event(mounted, 'CHAT_SEARCH_SNIPPET_READ', 200, 'chat:chat-target')
+
+    monkeypatch.setattr(notes.Notes, 'get_note_by_id', AsyncMock(return_value=None))
+    response = asyncio.run(
+        mounted.request('POST', '/api/v1/notes/note-target/pages/update', json={'pages': [{'content': 'note-secret'}]})
+    )
+    assert response.status_code >= 400
+    assert_event(mounted, 'NOTE_PAGES_UPDATE', response.status_code, 'note:note-target')
+    assert '-secret' not in mounted.logs.text + json.dumps(mounted.entries)
 
 
 def test_mounted_slash_redirect_retains_private_event_without_creating_app(mounted):
@@ -486,6 +615,13 @@ def test_mounted_trusted_oidc_state_is_still_bounded_and_allowlisted(mounted, mo
         ('POST', '/api/v1/channels/channel-target/messages/post/'),
         ('GET', '/api/v1/channels/channel-target/messages'),
         ('POST', '/api/v1/channels/webhooks/webhook-id/webhook-token-secret/'),
+        ('GET', '/api/v1/analytics/sessions'),
+        ('GET', '/api/v1/analytics/sessions/chat-target'),
+        ('GET', '/api/v1/analytics/sessions/chat-target/messages/message-target/events'),
+        ('GET', '/api/v1/analytics/sessions/chat-target/trace'),
+        ('POST', '/api/v1/notes/note-target/pages/update'),
+        ('POST', '/api/v1/users/target-user/api_key/rotate'),
+        ('DELETE', '/api/v1/users/target-user/api_key'),
     ],
 )
 def test_upstream_audit_protects_both_payloads_but_retains_event(monkeypatch, level, status, method, path):
@@ -608,6 +744,79 @@ def test_config_write_bodies_never_reach_the_audit_log(mounted, monkeypatch, met
     _audit_wrapped_request(mounted, monkeypatch, method, path, body)
     assert mounted.entries
     assert 'sk-marker' not in json.dumps(mounted.entries) + mounted.logs.text
+
+
+@pytest.mark.parametrize('missing', [False, True])
+def test_note_page_update_keeps_audit_event_without_page_content(mounted, monkeypatch, missing):
+    from open_webui.models.notes import NoteModel
+    from open_webui.routers import notes
+
+    note = NoteModel(
+        id='note-target',
+        user_id=mounted.user.id,
+        title='note-title-secret',
+        data={'content': {'md': 'note-content-secret'}},
+        created_at=0,
+        updated_at=0,
+    )
+    monkeypatch.setattr(notes, 'check_notes_access', AsyncMock())
+    monkeypatch.setattr(notes.Notes, 'get_note_by_id', AsyncMock(return_value=None if missing else note))
+    monkeypatch.setattr(notes.Notes, 'update_note_by_id', AsyncMock(return_value=note))
+    monkeypatch.setattr(notes.Notes, 'get_pinned_note_ids', AsyncMock(return_value=[]))
+    monkeypatch.setattr(notes, 'close_changed_note_documents', AsyncMock())
+    monkeypatch.setattr(notes.sio, 'emit', AsyncMock())
+    monkeypatch.setattr(notes, 'publish_event', AsyncMock())
+    response = _audit_wrapped_request(
+        mounted,
+        monkeypatch,
+        'POST',
+        '/api/v1/notes/note-target/pages/update',
+        {'action': 'rename', 'page_id': 'main', 'title': 'page-title-secret', 'revision': 0},
+    )
+    assert response.status_code == (404 if missing else 200), response.text
+    assert len(mounted.entries) == 1
+    entry = mounted.entries[0]
+    assert entry['response_status_code'] == response.status_code
+    assert entry['request_object'] == entry['response_object'] == ''
+    assert '-secret' not in json.dumps(entry)
+
+
+def test_truncated_api_key_response_never_reaches_audit_log(monkeypatch):
+    entries = []
+    monkeypatch.setattr(audit, 'AUDIT_LOG_LEVEL', 'REQUEST_RESPONSE')
+    monkeypatch.setattr(audit.AuditLogger, 'write', lambda self, entry: entries.append(asdict(entry)))
+    monkeypatch.setattr(audit.AuditLoggingMiddleware, '_get_authenticated_user', AsyncMock(return_value=None))
+
+    async def endpoint(scope, receive, send):
+        await receive()
+        await send({'type': 'http.response.start', 'status': 200, 'headers': []})
+        await send({'type': 'http.response.body', 'body': b'{"api_key":"sk-truncated-secret', 'more_body': False})
+
+    async def scenario():
+        scope = {
+            'type': 'http',
+            'method': 'POST',
+            'path': '/api/v1/users/target-user/api_key/rotate',
+            'query_string': b'',
+            'headers': [],
+            'scheme': 'http',
+            'server': ('testserver', 80),
+            'client': ('127.0.0.1', 1234),
+            'state': {'token': SimpleNamespace(credentials='token-secret')},
+        }
+
+        async def receive():
+            return {'type': 'http.request', 'body': b''}
+
+        async def send(message):
+            pass
+
+        await audit.AuditLoggingMiddleware(endpoint, audit_level=audit.AuditLevel.REQUEST_RESPONSE)(scope, receive, send)
+
+    asyncio.run(scenario())
+    assert len(entries) == 1
+    assert entries[0]['response_status_code'] == 200
+    assert entries[0]['response_object'] == ''
 
 
 def test_secret_keys_are_redacted_recursively_in_captured_bodies():

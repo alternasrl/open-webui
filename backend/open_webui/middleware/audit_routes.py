@@ -1,4 +1,4 @@
-"""Reviewed mounted HTTP route catalog for v0.12.4 (including conditional SCIM).
+"""Reviewed mounted HTTP route catalog for v0.12.5 (including conditional SCIM).
 
 Each row is METHOD TEMPLATE ACTION ACTOR SEVERITY. NIS2 access events record only
 sanitized identifiers, actor, correlation, status/outcome and timing, never
@@ -64,6 +64,10 @@ GET /api/v1/analytics/messages ANALYTICS_MESSAGES_READ admin access
 GET /api/v1/analytics/models ANALYTICS_MODELS_READ admin access
 GET /api/v1/analytics/models/{model_id:path}/chats ANALYTICS_MODEL_CHATS_READ admin access
 GET /api/v1/analytics/models/{model_id:path}/overview ANALYTICS_MODEL_OVERVIEW_READ admin access
+GET /api/v1/analytics/sessions ANALYTICS_SESSIONS_READ admin access
+GET /api/v1/analytics/sessions/{chat_id} ANALYTICS_SESSION_READ admin security
+GET /api/v1/analytics/sessions/{chat_id}/messages/{message_id}/events ANALYTICS_SESSION_EVENTS_READ admin security
+GET /api/v1/analytics/sessions/{chat_id}/trace ANALYTICS_SESSION_TRACE_READ admin security
 GET /api/v1/analytics/summary ANALYTICS_SUMMARY_READ admin access
 GET /api/v1/analytics/tokens ANALYTICS_TOKENS_READ admin access
 GET /api/v1/analytics/users ANALYTICS_USERS_READ admin access
@@ -214,6 +218,7 @@ POST /api/v1/chats/{id}/messages/{message_id}/resolve CHAT_MESSAGE_RESOLVE authe
 PATCH /api/v1/chats/{id}/params CHAT_PARAMS_UPDATE authenticated security
 POST /api/v1/chats/{id}/pin CHAT_PIN authenticated access
 GET /api/v1/chats/{id}/pinned CHAT_PIN_STATUS_READ authenticated access
+GET /api/v1/chats/{id}/search/snippet CHAT_SEARCH_SNIPPET_READ authenticated access
 DELETE /api/v1/chats/{id}/share ACCESS_UNSHARE_CHAT authenticated security
 POST /api/v1/chats/{id}/share ACCESS_SHARE_CHAT authenticated security
 DELETE /api/v1/chats/{id}/tags CHAT_TAGS_DELETE authenticated security
@@ -409,6 +414,7 @@ GET /api/v1/notes/{id}/chat NOTE_CHAT_READ authenticated access
 POST /api/v1/notes/{id}/chat NOTE_CHAT authenticated access
 GET /api/v1/notes/{id}/chats NOTE_CHATS_READ authenticated access
 DELETE /api/v1/notes/{id}/delete NOTE_DELETE authenticated access
+POST /api/v1/notes/{id}/pages/update NOTE_PAGES_UPDATE authenticated access
 POST /api/v1/notes/{id}/pin NOTE_PIN authenticated access
 POST /api/v1/notes/{id}/update NOTE_UPDATE authenticated access
 GET /api/v1/notifications/events NOTIFICATION_EVENTS_READ authenticated access
@@ -556,6 +562,8 @@ POST /api/v1/users/user/variables/update USER_VARIABLES_UPDATE authenticated acc
 DELETE /api/v1/users/{user_id} USER_DELETE admin security
 GET /api/v1/users/{user_id} USER_READ admin access
 GET /api/v1/users/{user_id}/active USER_ACTIVE_READ authenticated access
+DELETE /api/v1/users/{user_id}/api_key USER_API_KEY_DELETE admin security
+POST /api/v1/users/{user_id}/api_key/rotate USER_API_KEY_ROTATE admin security
 GET /api/v1/users/{user_id}/groups USER_GROUPS_READ admin access
 GET /api/v1/users/{user_id}/info USER_INFO_READ authenticated access
 GET /api/v1/users/{user_id}/oauth/sessions USER_OAUTH_SESSIONS_VIEW admin access

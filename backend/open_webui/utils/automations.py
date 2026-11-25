@@ -434,7 +434,7 @@ async def execute_automation(app, automation: AutomationModel, trigger: str = 's
                 EVENTS.AUTOMATION_RUN_FAILED,
                 actor=user,
                 subject_id=automation.id,
-                data={'name': automation.name, 'error': error},
+                data={'name': automation.name, 'error': error, 'message': f'{automation.name}: {error}'},
             )
             if log_scheduled_activity:
                 log_scheduled_activity(
@@ -552,7 +552,7 @@ async def execute_automation(app, automation: AutomationModel, trigger: str = 's
                 EVENTS.AUTOMATION_RUN_FAILED,
                 actor=user,
                 subject_id=automation.id,
-                data={'name': automation.name, 'error': error},
+                data={'name': automation.name, 'error': error, 'message': f'{automation.name}: {error}'},
             )
             if log_scheduled_activity:
                 log_scheduled_activity(
@@ -673,7 +673,13 @@ async def execute_automation(app, automation: AutomationModel, trigger: str = 's
             app,
             EVENTS.AUTOMATION_RUN_FAILED,
             subject_id=automation.id,
-            data={'name': automation.name, 'error': error, **({'chat_id': chat.id} if chat else {})},
+            data={
+                'name': automation.name,
+                'error': error,
+                'user_id': automation.user_id,
+                'message': f'{automation.name}: {error}',
+                **({'chat_id': chat.id} if chat else {}),
+            },
         )
         if isinstance(e, asyncio.CancelledError):
             raise

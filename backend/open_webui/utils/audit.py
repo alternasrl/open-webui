@@ -150,7 +150,7 @@ def log_model_usage(request: Request, user: UserModel, model_id: str, usage: Opt
                 source_ip=request.client.host if request.client else None,
                 user_agent=request.headers.get('user-agent'),
                 model_id=model_id,
-                usage={key: usage[key] for key in ('input_tokens', 'output_tokens', 'total_tokens')},
+                usage={key: usage[key] for key in ('input_tokens', 'output_tokens', 'total_tokens') if key in usage},
             ),
             extra={'event': 'model_usage', 'request_id': request_id},
         )
@@ -259,8 +259,16 @@ class AuditLoggingMiddleware:
         request.state.audit_level = self.audit_level.value
         policy = match_route_policy(request.method, request.url.path)
         private_payload = policy and (
-            policy.action.startswith(('APP_', 'CHANNEL_', 'CONFIG_', 'USER_VARIABLES_'))
-            or policy.action in {'CALENDAR_ACCESS_UPDATE', 'INTERFACE_VISIBILITY_UPDATE', 'WORKSPACE_SEARCH_READ'}
+            policy.action.startswith(('APP_', 'CHANNEL_', 'CONFIG_', 'USER_VARIABLES_', 'ANALYTICS_SESSION'))
+            or policy.action
+            in {
+                'CALENDAR_ACCESS_UPDATE',
+                'INTERFACE_VISIBILITY_UPDATE',
+                'WORKSPACE_SEARCH_READ',
+                'NOTE_PAGES_UPDATE',
+                'USER_API_KEY_ROTATE',
+                'USER_API_KEY_DELETE',
+            }
         )
         capture_body = not private_payload and not (
             request.url.path.startswith(

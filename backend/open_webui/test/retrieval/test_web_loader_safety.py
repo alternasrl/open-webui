@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 import requests
+import urllib3
 from langchain_core.documents import Document
 
 sys.path.append(str(Path(__file__).resolve().parents[3]))
@@ -87,6 +88,8 @@ def test_requests_redirect_is_disabled_or_rechecked(public_dns, monkeypatch, fol
     response.status_code = 302
     response.headers['Location'] = 'https://blocked.example.com/private'
     response._content = b''
+    # Upstream v0.12.5 inspects the raw (undecoded) Content-Encoding headers.
+    response.raw = SimpleNamespace(headers=urllib3.HTTPHeaderDict())
     response.close = Mock()
     sent = []
 

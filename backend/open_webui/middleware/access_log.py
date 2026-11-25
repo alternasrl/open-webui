@@ -818,6 +818,8 @@ def _compile_object_id_patterns() -> list[tuple[re.Pattern, str]]:
         (rf'/users/{_ID}/sessions/revoke$', 'user'),
         (rf'/models/model/history/{_ID}$', 'model_history'),
         (rf'/terminals/[^/]+/chats/{_ID}/', 'terminal_chat'),
+        (rf'/analytics/sessions/{_ID}', 'chat'),
+        (rf'/users/{_ID}/api_key(?:/rotate)?$', 'user'),
         (rf'/users/{_ID}/update', 'user'),
         (rf'/users/{_ID}$', 'user'),
         (rf'/chats/{_ID}', 'chat'),

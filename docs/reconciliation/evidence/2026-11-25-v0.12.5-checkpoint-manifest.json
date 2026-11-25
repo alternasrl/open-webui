@@ -1,0 +1,96 @@
+{
+  "checkpoint": "v0.12.5",
+  "tested_source_tree": "799d53e236b3882d2538609c73be7c7d7df0bc4e",
+  "build_source_tree": "799d53e236b3882d2538609c73be7c7d7df0bc4e",
+  "final_commit_note": "This manifest and ledger update are added after validation; no application or test source changes are allowed afterward.",
+  "scope": "Checkpoint test evidence; not release security scan evidence or GO.",
+  "commands": {
+    "backend_suite": ".superpowers/t2-pytest.sh audit-same-final -q open_webui/test",
+    "scim_enabled": "PYTHON_DOTENV_DISABLED=1 SCIM_LIFECYCLE_TEST=isolated ENABLE_SCIM=true SCIM_AUTH_PROVIDER=oidc SCIM_TOKEN=test-only-scim-token .superpowers/t2-pytest.sh scim-same-final -q open_webui/test/routers/test_scim_enabled_lifecycle.py",
+    "scim_guard_negative": "same isolated SCIM runner with DATABASE_TYPE/HOST/PORT/NAME/USER/PASSWORD set to synthetic unsafe values",
+    "scim_symlink_negative": "isolated SCIM runner with synthetic SQLite symlink, expected rejection",
+    "postgres": "sandbox-exec -f .superpowers/nd/deny-noproxy.sb ../.superpowers/venv/bin/python -m pytest -p no:cacheprovider -q open_webui/test/models/test_migration_v0120_reconciliation.py::test_postgres_upgrade_creates_pending_files_index (backend cwd, disposable PostgreSQL via loopback relay)",
+    "frontend": ".superpowers/t2-sb.sh npm run test:frontend -- --run src/lib/components/admin/Settings/Connections.save.test.ts src/lib/apis/openai/index.test.ts --exclude '.superpowers/**'",
+    "build": "npm run build (clean build tree, Node 22, process-scoped restricted proxy, fetch URL/hash recorder)",
+    "crypto_verify": "npm run build prebuild hook runs npm run crypto:verify",
+    "diagnostics": ".superpowers/t2-sb.sh npm run check -- --output machine; python3 .superpowers/sdd/2026-11-25-reconcile-v0.13.5/compare-diagnostics.py"
+  },
+  "evidence": {
+    "backend_suite": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.12.5-checkpoint/backend-final.log.gz",
+      "sha256": "494891f1339f96aa369f85a8c7d656296762c7a7a3ce472a72898c968798e2a3",
+      "uncompressed_sha256": "6b741238ee2dbad0adc537dc048c06ac3667e2e54d1713d8275e876bb0a00294",
+      "result": "818 passed, 4 skipped: 3 PostgreSQL and 1 SCIM"
+    },
+    "scim_enabled": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.12.5-checkpoint/scim-final.log.gz",
+      "sha256": "0bc40f673c930476d0a558579df8ddf312a821e8a167ff2712dc054f578246f7",
+      "uncompressed_sha256": "43fc1f9420a8f942fc97a0bf8b02c20fe8a59284c84d16c4f605457aa730d656",
+      "result": "1 passed"
+    },
+    "scim_guard_negative": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.12.5-checkpoint/scim-guard.log.gz",
+      "sha256": "2a03a3792424ec47f5571dc172d36fe10b77daab32b2771a9830ffde741cd829",
+      "uncompressed_sha256": "f6adf037421ac9d6840c64b8a13ce2310b1340984437a11cee8bb99c0ffb96dc",
+      "result": "expected assertion failure before app import"
+    },
+    "scim_symlink_negative": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.12.5-checkpoint/scim-symlink.log.gz",
+      "sha256": "6f77b732ac68d3ded8e53c2fb4f259775e5e572f306d2fae370b1c34a04c1e06",
+      "uncompressed_sha256": "ecfa9e22ba58023bbdcad2ae8afddcef5db00dee401706c233383aabde71b923",
+      "result": "expected assertion failure before app import"
+    },
+    "postgres": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.12.5-checkpoint/postgres-final.log.gz",
+      "sha256": "89d40cd9401f66f270b18a95b934a792af7aa301edbb050a1580476a9dd10116",
+      "uncompressed_sha256": "3b2dd2510fabef618f7febb89cd016ea75b2b49831a5f399f35d62a8bdb266be",
+      "result": "3 passed"
+    },
+    "frontend": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.12.5-checkpoint/frontend-final.log.gz",
+      "sha256": "d68620894e39480154ba7f4e2254f3b07c5414749d34752e6b585ef47af8a3f8",
+      "uncompressed_sha256": "7d2b5d42a08217edbb596c0ab82d483bc4d8609b6b6f7e416b5704b193eeeb54",
+      "result": "2 files, 14 passed"
+    },
+    "build": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.12.5-checkpoint/final-build.log.gz",
+      "sha256": "7e0573bc970c000ee569c1ab0728fdb01d0d09502fb02ed5f75a98fc79063245",
+      "uncompressed_sha256": "f735b4203bc4c71225f37ddefdb9e80db745cab6ea511870bf6c65f83c39b4a2",
+      "result": "passed; listed Pyodide packages bundled"
+    },
+    "crypto_verify": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.12.5-checkpoint/final-build.log.gz",
+      "sha256": "7e0573bc970c000ee569c1ab0728fdb01d0d09502fb02ed5f75a98fc79063245",
+      "uncompressed_sha256": "f735b4203bc4c71225f37ddefdb9e80db745cab6ea511870bf6c65f83c39b4a2",
+      "result": "npm prebuild crypto:verify passed"
+    },
+    "diagnostics_diff": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.12.5-checkpoint/diagnostics-diff.json.gz",
+      "sha256": "81a78772e13ec9ffbe853d74d0cd6374a3d2652daefa1d074971668f71b972d4",
+      "uncompressed_sha256": "1872b0296cb8a78071c2060a25ad914b729e45ab884edfd9c7619ac4ef3d50a8",
+      "result": "0 new; 34 removed"
+    },
+    "diagnostics_merge": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.12.5-checkpoint/t2-check-current-normalize.machine.gz",
+      "sha256": "e4be4c71117951530a54050ac5af46d503b8c827cc950d1c58c014336232cd29",
+      "uncompressed_sha256": "4477940ccde25ed99370d5143b6936d086059c0527a3397ebb7989fb3c0095ef",
+      "result": "svelte-check exit 1; input to normalized multiset comparison"
+    },
+    "diagnostics_upstream": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.12.5-checkpoint/t2-check-upstream-normalize.machine.gz",
+      "sha256": "549a46e9a1204d1a8c85f6a18d2f478590f4a058f256183d4b30b3e0edb33a65",
+      "uncompressed_sha256": "228f32f5a9c00f997c670103c305f01e4296498a3c21a010d4430c1204df9543",
+      "result": "svelte-check exit 1; input to normalized multiset comparison"
+    },
+    "build_downloads": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.12.5-final-downloads.jsonl",
+      "sha256": "f5861f685785bd88876f2471ee587a10150cdf2a220ae549cd0be8e8faa804bb",
+      "result": "15 allowed-host responses; 8 verified-cache reads"
+    },
+    "build_cache": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.12.5-final-cache.json",
+      "sha256": "8241ddb8d94011beed2da2c045b3a949d10350e929ad6aad38dcd85f0c6a04f5",
+      "result": "52 wheel digests match prior verified evidence"
+    }
+  }
+}

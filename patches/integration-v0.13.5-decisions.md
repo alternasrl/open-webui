@@ -43,7 +43,7 @@ measurement, not an input.
 
 | Checkpoint | Integration parent (merge parent 1) | Upstream parent (merge parent 2) | Merge SHA |
 | --- | --- | --- | --- |
-| `v0.12.5` | **Pending**: the integration branch HEAD at merge time (candidate `9293…` is an ancestor, not the parent; `d15db476…` was superseded by later fix commits). Record the actual HEAD and the merge base when the merge is made | `f7ac7ee10962ddec0017f5c29b6740d9b9c5faca` | **Pending** |
+| `v0.12.5` | `24e2ed1f2baca5fe899b72585bb9c73dc0c95d21` (integration HEAD at merge start; candidate `9293…` is its ancestor). Merge base with upstream: `33c1978d5bad52a31df75ea55143025dfad18d16` | `f7ac7ee10962ddec0017f5c29b6740d9b9c5faca` | This merge commit. Same-tree checkpoint checks and independent review passed; advancement requires explicit user go-ahead. See checkpoint evidence below. |
 | `v0.13.0` | Merge SHA of the accepted `v0.12.5` checkpoint | `c38885a1a737da4968f157092f304f3b5481d0bf` | **Pending** |
 | `v0.13.4` | Merge SHA of the accepted `v0.13.0` checkpoint | `0666e59d26a4d056e0bacee41742486badd71cf8` | **Pending** |
 | `v0.13.5` | Merge SHA of the accepted `v0.13.4` checkpoint | `926f826eaef6179c092a936eede6c7363e425975` | **Pending** |
@@ -140,6 +140,12 @@ the provenance section.
 
 None created in Task 1. Any new Alembic revision needed by a checkpoint is recorded here by
 Task 3/4 with its own revision ID, parents and gate; published revisions above stay unchanged.
+
+- `v0.12.5`: none needed. Upstream adds no Alembic revision; the single head remains the published
+  `3a9d5e7c1b42`. Gate: `test_migration_v0124_reconciliation.py` (graph without missing parents or
+  cycles, single head, empty DB, `e304e2e7c45a` and `3a9d5e7c1b42` fixtures upgraded twice with
+  auth/chat/Prompt Insights sentinels unchanged) passed on SQLite; the three PostgreSQL cases
+  passed separately on a disposable container for the same tested tree. See checkpoint evidence below.
 
 ### Historical documentation and patch archives: `provenance`
 
@@ -243,3 +249,63 @@ Historical patch files and patch documentation:
 - No checkpoint merge SHA, test pass, release approval, CISO GO, push, tag, or deployment is
   claimed. The only required Task 1 validation is this inventory/ref review and a clean
   `rtk git diff --check`.
+
+## v0.12.5 checkpoint evidence (Task 2/3) — gate passed, awaiting go-ahead
+
+Merge `git merge --no-ff --no-commit f7ac7ee…` onto `24e2ed1f2…` is recorded by this merge
+commit. Command log: `.superpowers/sdd/2026-11-25-reconcile-v0.13.5/task-2-report.md`.
+
+User-directed update (2026-11-25): the release GO is generated automatically only after all
+gates pass and is bound to the evidence manifest hash and gate results. No human CISO approval
+is implied. This does not authorize proceeding beyond the v0.12.5 checkpoint, nor does it
+relax any release threshold.
+
+| Path | Decision | Detail |
+| --- | --- | --- |
+| `CHANGELOG.md` | `adapt` | Upstream `0.12.5` block followed by the fork `0.12.4-261028` block, both verbatim. |
+| `backend/open_webui/utils/mcp/client.py` | `adopt` + `preserve` | Upstream `run_session` task model supersedes the fork `BaseException` cleanup (equivalent upstream `connect()`/`finally`); fork elicitation URL hardening preserved. `test_mcp_v0120.py` adapted to the upstream cancellation contract. |
+| Auto-merged overlaps (`main.py`, `retrieval/utils.py`, `retrieval/web/utils.py`, `routers/users.py`, `routers/automations.py`, `utils/audit.py`, `utils/middleware.py`, `utils/oauth.py`, `src/lib/apis/openai/index.ts`) | `preserve` | Every fork line delta versus the merge base is present unchanged against upstream (scripted line-set check over all 48 custom paths). |
+| Analytics (`routers/analytics.py`, `models/analytics_sessions.py`, frontend analytics API/UI) | `adopt` | Byte-identical to `f7ac7ee`; surface test now expects the upstream session explorer and `total`. |
+| `middleware/audit_routes.py`, `middleware/access_log.py`, `utils/audit.py` | `adapt` | NIS2 rows for the 8 routes new in v0.12.5; structured audit body exclusion for analytics sessions, note page updates and API-key rotation/deletion. Independent review of the correction remains pending. |
+| `test/retrieval/test_web_loader_safety.py` | `adapt` | Fake response now carries raw headers required by upstream compressed-body refusal (`a4247cfde`). |
+
+Historical direct controller verification (synthetic data and isolated networking), before
+the audit correction. These results must not be attributed to the corrected source tree:
+
+- Backend `pytest open_webui/test -rs`: **773 passed, 3 skipped** on SQLite. The three skipped
+  PostgreSQL cases were separately run against a disposable, internally networked PostgreSQL 18
+  container: **3 passed** (`fork`, `upstream`, `empty`). The container and network were removed.
+- Frontend Vitest: **2 files, 14 passed**, excluding the scratch build copy.
+  `npm run crypto:verify`: **passed**.
+- `npm run check -- --output machine` exits 1 on both trees: merge 5597 errors/188 warnings;
+  upstream 5631 errors/188 warnings. A multiset comparison of relative file, severity, emitted
+  rule and full message, normalized for workspace paths and ignoring line/column, finds **zero
+  additions and 34 removals**. TypeScript rule codes are not emitted by this output.
+- `npm run build`: **passed** on clean staged source tree
+  `c0a867249ac3450f1a4525552a6e1421751376b2` using Node 22.23.5. Network was restricted to
+  `pypi.org` and `cdn.jsdelivr.net`; downloaded response URLs and SHA-256 are in
+  `docs/reconciliation/evidence/2026-11-25-v0.12.5-pyodide-downloads.jsonl`. Ten previously
+  cached PyPI wheels were verified against fresh PyPI metadata and reused locally; their source
+  and hashes are in `docs/reconciliation/evidence/2026-11-25-v0.12.5-pyodide-cache.jsonl`.
+  The earlier unrestricted-proxy attempt remains a disclosed violation, not evidence.
+- At the time of those historical runs, the integration remained staged and subject to review.
+  Passing test results do not authorize advancement to the next checkpoint.
+
+Subsequent review blocked the gate: structured audit could capture sensitive bodies, enabled
+SCIM lifecycle was unverified, and GO wording and ledger status were inconsistent. The
+controller corrected the audit body policy after a regression failed and aligned GO wording.
+The final backend run passed 818 tests with four skips; the three PostgreSQL cases and enabled
+SCIM lifecycle passed separately using disposable databases. The SCIM test guards its database
+before importing the app and drains its own event tasks. A final-tree build, frontend tests and
+normalized diagnostic comparison passed their checkpoint criteria; `npm run check` itself still
+exits 1 for both trees. The build and tests used the same frozen tree
+`799d53e236b3882d2538609c73be7c7d7df0bc4e`. Crypto verification passed in its prebuild hook.
+
+The [checkpoint evidence manifest](../docs/reconciliation/evidence/2026-11-25-v0.12.5-checkpoint-manifest.json)
+has SHA-256 `c79e2604de23e93583f60defa66abb9d3c66d333fdf568ad5376d134c67bac9f` and binds
+commands, source trees, and retained compressed outputs. The final build downloaded only from
+the authorized hosts; `files.pythonhosted.org` URLs in the fetch evidence are verified local
+cache reads, not network requests. This is checkpoint evidence, not release scan evidence or GO.
+The independent re-review passed; advancement remains blocked pending user go-ahead.
+
+User go-ahead for v0.13.0 is **not** recorded.

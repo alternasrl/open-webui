@@ -1,4 +1,4 @@
-"""Mounted v0.12.4 Analytics contract; no provider calls or app lifespan jobs."""
+"""Mounted upstream Analytics contract (v0.12.4 base, v0.12.5 session explorer); no provider calls or app lifespan jobs."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -20,6 +20,11 @@ UPSTREAM_ROUTES = {
     ('GET', f'{PREFIX}/tokens'),
     ('GET', f'{PREFIX}/models/{{model_id:path}}/chats'),
     ('GET', f'{PREFIX}/models/{{model_id:path}}/overview'),
+    # Upstream v0.12.5 admin session explorer.
+    ('GET', f'{PREFIX}/sessions'),
+    ('GET', f'{PREFIX}/sessions/{{chat_id}}'),
+    ('GET', f'{PREFIX}/sessions/{{chat_id}}/messages/{{message_id}}/events'),
+    ('GET', f'{PREFIX}/sessions/{{chat_id}}/trace'),
 }
 RETIRED_ROUTES = [
     ('GET', '/routing/summary'),
@@ -40,6 +45,10 @@ STANDARD_PATHS = [
     '/tokens',
     '/models/provider/model/chats',
     '/models/provider/model/overview',
+    '/sessions',
+    '/sessions/chat-1',
+    '/sessions/chat-1/messages/message-1/events',
+    '/sessions/chat-1/trace',
 ]
 
 
@@ -138,7 +147,8 @@ def test_users_rank_by_tokens_before_limit(api, monkeypatch):
                 'output_tokens': 20,
                 'total_tokens': 100,
             }
-        ]
+        ],
+        'total': 2,
     }
     usage.assert_awaited_once_with(start_date=None, end_date=None, group_id='group', db=api.db)
     users.assert_awaited_once_with(['heavy'], db=api.db)

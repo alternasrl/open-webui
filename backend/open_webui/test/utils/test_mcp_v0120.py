@@ -122,8 +122,13 @@ def test_connect_real_sdk_transport_signature_and_auth(monkeypatch):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('failure', [TimeoutError, asyncio.CancelledError])
-def test_initialize_failure_cleans_failed_session(monkeypatch, failure):
+# Since v0.12.5 the session runs in its own task: an SDK-internal cancellation is reported as a
+# connection failure instead of cancelling the caller (the chat request).
+@pytest.mark.parametrize(
+    ('failure', 'raised'),
+    [(TimeoutError, TimeoutError), (asyncio.CancelledError, RuntimeError)],
+)
+def test_initialize_failure_cleans_failed_session(monkeypatch, failure, raised):
     clients = []
 
     def factory(headers=None, auth=None):
@@ -146,10 +151,50 @@ def test_initialize_failure_cleans_failed_session(monkeypatch, failure):
 
     async def run():
         client = mcp_client.MCPClient()
-        with pytest.raises(failure):
+        with pytest.raises(raised):
             await client.connect('https://mcp.example.com')
         assert client.client is None
-        assert client.exit_stack is None
+        assert client.session_task is None
+        assert client.instructions is None
+        assert [c.is_closed for c in clients] == [True]
+
+    asyncio.run(run())
+
+
+def test_caller_cancellation_during_connect_propagates_and_cleans_up(monkeypatch):
+    clients = []
+    entered = None
+
+    def factory(headers=None, auth=None):
+        client = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda request: httpx2.Response(500)))
+        clients.append(client)
+        return client
+
+    class HangingClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            entered.set()
+            await asyncio.sleep(math.inf)
+
+        async def __aexit__(self, *args):
+            pass
+
+    monkeypatch.setattr(mcp_client, 'create_httpx_client', factory)
+    monkeypatch.setattr(mcp_client, 'Client', HangingClient)
+
+    async def run():
+        nonlocal entered
+        entered = asyncio.Event()
+        client = mcp_client.MCPClient()
+        connecting = asyncio.create_task(client.connect('https://mcp.example.com'))
+        await entered.wait()
+        connecting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await connecting
+        assert client.client is None
+        assert client.session_task is None
         assert client.instructions is None
         assert [c.is_closed for c in clients] == [True]
 

@@ -199,3 +199,58 @@ def test_fork_head_database_upgrade_preserves_data(tmp_path):
             assert _snapshot(connection, PI_TABLES) == legacy
     finally:
         engine.dispose()
+
+
+V0124_MERGE_HEAD = '3a9d5e7c1b42'
+
+
+def test_revision_graph_has_no_missing_parents_or_cycles():
+    scripts = _scripts()
+    revisions = {revision.revision: revision for revision in scripts.walk_revisions()}
+    for revision in revisions.values():
+        parents = revision.down_revision or ()
+        for parent in (parents,) if isinstance(parents, str) else parents:
+            assert parent in revisions, f'{revision.revision} -> missing {parent}'
+    state = {}
+
+    def visit(rev_id):
+        assert state.get(rev_id) != 'visiting', f'cycle at {rev_id}'
+        if state.get(rev_id) == 'done':
+            return
+        state[rev_id] = 'visiting'
+        parents = revisions[rev_id].down_revision or ()
+        for parent in (parents,) if isinstance(parents, str) else parents:
+            visit(parent)
+        state[rev_id] = 'done'
+
+    for rev_id in revisions:
+        visit(rev_id)
+    # A divergent upstream head must be joined by a new merge revision, never by editing this one.
+    heads = scripts.get_heads()
+    assert len(heads) == 1
+    assert V0124_MERGE_HEAD in {rev.revision for rev in scripts.iterate_revisions(heads[0], 'base')}
+
+
+def test_published_merge_head_database_upgrade_is_repeatable_and_preserves_data(tmp_path):
+    url = f'sqlite:///{tmp_path / "v0124.db"}'
+    _upgrade(url, V0124_MERGE_HEAD, tmp_path)
+    engine = sa.create_engine(url)
+    try:
+        with engine.begin() as connection:
+            assert _versions(connection) == [V0124_MERGE_HEAD]
+            _seed_non_analytics(connection)
+            connection.execute(
+                _table(connection, 'auth').insert(),
+                dict(id='sentinel-user', email='migration@example.invalid', password='not-a-hash', active=True),
+            )
+            _seed_prompt_insights(connection)
+            non_analytics = _snapshot(connection, ('user', 'chat', 'auth'))
+            legacy = _snapshot(connection, PI_TABLES)
+        for _ in range(2):
+            _upgrade(url, 'head', tmp_path)
+            with engine.connect() as connection:
+                assert _versions(connection) == _scripts().get_heads()
+                assert _snapshot(connection, ('user', 'chat', 'auth')) == non_analytics
+                assert _snapshot(connection, PI_TABLES) == legacy
+    finally:
+        engine.dispose()
