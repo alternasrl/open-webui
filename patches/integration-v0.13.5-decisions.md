@@ -1,0 +1,204 @@
+# Open WebUI v0.13.5 reconciliation — frozen refs and decision ledger
+
+Status: Task 1 inventory only. No upstream merge, application edit, test run, release, or
+checkpoint approval is recorded here.
+
+## Frozen references and ancestry
+
+All commit IDs below are full SHA-1 object IDs. Upstream checkpoints were fetched from the
+`upstream` remote into locally unused `refs/tags/upstream-v*` refs, after checking those exact
+local refs were absent. They resolve to the pinned commits listed in the approved plan.
+
+| Checkpoint / comparison | Fork/source SHA | Upstream target SHA | Merge base / previous checkpoint | Merge SHA |
+| --- | --- | --- | --- | --- |
+| Candidate baseline `v0.12.4-261028` | `9293b7b270cf891d28edc57c7062020b92628e6e` | `33c1978d5bad52a31df75ea55143025dfad18d16` (`v0.12.4`) | `33c1978d5bad52a31df75ea55143025dfad18d16` | Existing candidate; no new merge |
+| First checkpoint `v0.12.5` | `9293b7b270cf891d28edc57c7062020b92628e6e` | `f7ac7ee10962ddec0017f5c29b6740d9b9c5faca` | `33c1978d5bad52a31df75ea55143025dfad18d16` | **Pending** |
+| `v0.13.0` | Previous approved checkpoint, if any | `c38885a1a737da4968f157092f304f3b5481d0bf` | `f7ac7ee10962ddec0017f5c29b6740d9b9c5faca` | **Pending** |
+| `v0.13.4` | Previous approved checkpoint, if any | `0666e59d26a4d056e0bacee41742486badd71cf8` | `c38885a1a737da4968f157092f304f3b5481d0bf` | **Pending** |
+| `v0.13.5` | Previous approved checkpoint, if any | `926f826eaef6179c092a936eede6c7363e425975` | `0666e59d26a4d056e0bacee41742486badd71cf8` | **Pending** |
+
+The approved design commit is `f797423fb35f51c29b115ca61eafc881dc5f71dd`, on branch
+`fparacchini-reconcile-v0-13-5-design`. It is a descendant of candidate
+`9293b7b270cf891d28edc57c7062020b92628e6e`. Candidate `9293…` is tagged
+`v0.12.4-261028` and is the `origin/main` tip in this worktree. Candidate and first target
+`v0.12.5` are **not** in a parent/child relationship: their merge base is the `v0.12.4`
+target, `33c1978d5bad52a31df75ea55143025dfad18d16`. This is the expected starting point for
+an ancestry-preserving merge, not a completed merge.
+
+The measured first upstream delta is `v0.12.4` → `v0.12.5`: 206 files, 18,368 insertions and
+3,469 deletions. Subsequent upstream-only checkpoint deltas are:
+
+| Upstream comparison | Files changed | Insertions | Deletions |
+| --- | ---: | ---: | ---: |
+| `v0.12.5` → `v0.13.0` | 551 | 45,349 | 16,562 |
+| `v0.13.0` → `v0.13.4` | 619 | 101,888 | 35,735 |
+| `v0.13.4` → `v0.13.5` | 786 | 66,322 | 31,988 |
+
+These are scope measurements, not reviewed per-path inventories for future checkpoint merges.
+Task 2 must inspect the exact `v0.12.5` delta, overlaps, merge-tree result, and runtime changes
+before modifying code. Tasks 4 must repeat this for each next checkpoint; no equivalence or
+preservation decision is inferred from these counts.
+
+## Decision vocabulary and global rulings
+
+- `preserve`: carry forward a non-analytics behavior or an immutable published migration.
+- `adapt`: port the non-analytics behavior selectively onto the pinned upstream contracts.
+- `upstream-standard`: use the exact pinned upstream behavior; do not restore custom analytics.
+- `provenance`: retain for historical reference only; never apply archives or revive retired
+  plans/specs as runtime input.
+- Standard Open WebUI Analytics remains upstream. Prompt Insights, routing analytics,
+  cross-filter/TTFT/token-rate/error analytics and their runtime/UI/API deltas are excluded.
+  Published Prompt Insights migrations and existing data are not to be edited or dropped.
+- Every check below is a **planned focused gate** owned by the named later task. Task 1 did
+  not run application tests and does not claim a behavior is validated.
+- All future application tests must use synthetic fixtures and disposable/temporary
+  databases; disable external network access for test runs. Never use real services, production
+  databases/data, uncommitted workspace content, or archived patch files as runtime input.
+- The current task authorizes this ledger only. The first merge/checkpoint remains pending an
+  explicit user approval after its gates; no release GO is implied.
+
+## Candidate delta: per-path decisions
+
+Scope is the exact two-tree comparison `33c1978d5bad52a31df75ea55143025dfad18d16` →
+`9293b7b270cf891d28edc57c7062020b92628e6e`: **112 paths** (+256,182/−106, including
+historical artifacts). The following 52 runtime, test, configuration, and workflow paths are
+classified individually below; all remaining 60 paths are historical material catalogued in
+the provenance section.
+
+| Path(s) | Decision | Rationale / future focused gate | Owner |
+| --- | --- | --- | --- |
+| `.github/copilot-instructions.md` | `adapt` | Retain only applicable fork workflow conventions; review against the target repository and run `git diff --check`. | Task 4 final documentation review |
+| `.gitignore` | `preserve` | Keep useful fork-specific generated/local artifact exclusions; review for accidental hiding of source/evidence and run `git diff --check`. | Task 4 |
+| `CHANGELOG.md` | `adapt` | Preserve chronological historical release information without representing a new v0.13.5 release; review against the final source SHA. | Task 4 final documentation review |
+| `docker-compose.yaml` | `adapt` | Preserve the NIS2 audit-logging and OIDC-cookie defaults only where compatible with target configuration; inspect exact environment names and defaults. | Task 4 configuration review |
+| `open-webui.code-workspace` | `preserve` | IDE workspace convenience only; verify path/settings remain valid and do not treat as deployed configuration. | Task 4 configuration review |
+| `backend/open_webui/main.py` | `adapt` | Preserve the audit middleware mount/order while adopting target route/lifespan contracts. Gate: real-app route coverage plus middleware tests. | Task 3 route inventory; Task 4 integration |
+| `backend/open_webui/middleware/__init__.py`, `backend/open_webui/middleware/access_log.py`, `backend/open_webui/middleware/audit_routes.py` | `adapt` | Port NIS2 access/audit semantics and explicit route classification; sanitize actor/correlation identifiers and sensitive values. Gate: route coverage, runtime and redaction tests. | Task 3 NIS2 gate; Task 4 integration |
+| `backend/open_webui/utils/audit.py`, `backend/open_webui/utils/auth.py`, `backend/open_webui/utils/logger.py`, `backend/open_webui/utils/middleware.py` | `adapt` | Preserve safe audit context, auth integration and sanitization without custom analytics fields or secrets. Gate: middleware, route-coverage, and automation-audit tests. | Task 3 NIS2 gate; Task 4 integration |
+| `backend/open_webui/routers/apps.py`, `backend/open_webui/routers/channels.py` | `adapt` | Preserve non-analytics audit behavior and sensitive payload redaction against the target request/response contracts. Gate: mounted-route and audit-redaction tests. | Task 3 NIS2 gate; Task 4 integration |
+| `backend/open_webui/routers/users.py`, `backend/open_webui/utils/oauth.py` | `adapt` | Preserve MFA/OAuth behavior and invalidate user context only after successful persistence; no cache invalidation on failed writes. Gate: mock-provider MFA/OAuth tests. | Task 3 auth gate; Task 4 integration |
+| `backend/open_webui/routers/automations.py`, `backend/open_webui/utils/automations.py` | `adapt` | Preserve scheduler/manual audit outcomes and target automation interfaces; no analytics metadata. Gate: automation-audit tests. | Task 3 NIS2/auth gates; Task 4 integration |
+| `backend/open_webui/utils/mcp/client.py` | `adapt` | Reconcile MCP transport, timeout, auth refresh and cleanup with the checkpoint SDK; test only with mocked providers and no outbound network. Gate: MCP focused tests. | Task 3 MCP gate; Task 4 integration |
+| `backend/open_webui/retrieval/utils.py`, `backend/open_webui/retrieval/web/utils.py` | `adapt` | Preserve proxy `trust_env` behavior and close probe resources on success/failure while adopting target retrieval APIs. Gate: web-loader SSRF/TLS/cleanup and `trust_env` tests. | Task 3 retrieval gate; Task 4 integration |
+| `backend/open_webui/routers/audio/__init__.py` | `preserve` | Preserve audio path validation/sanitization while adapting only target router interfaces. Gate: audio validation tests. | Task 3 audio gate; Task 4 integration |
+| `backend/open_webui/utils/chat.py` | `adapt` | Preserve non-analytics Ollama header stripping; shared-chat behavior must use upstream token/ownership contracts. Gate: focused shared-chat regression and target chat tests. | Task 3 chat gate; Task 4 integration |
+| `backend/open_webui/migrations/versions/28f62ff35ad1_merge_v0_11_3_integration_heads.py` | `preserve` | Existing published merge revision is immutable; retain its revision ID and parents. Gate: migration ancestry/fixture upgrade. | Task 3 migration gate; Task 4 integration |
+| `backend/open_webui/migrations/versions/3a9d5e7c1b42_merge_v0_12_4_integration_heads.py` | `adapt` | Preserve as published history; if a later target requires a graph merge, add a new revision rather than rewrite this one. Verify single intentional Alembic head and sentinel data preservation. | Task 3 migration gate; Task 4 integration |
+| `backend/open_webui/migrations/versions/6c7d8e9f0a1b_add_prompt_insights_active_claim.py`, `backend/open_webui/migrations/versions/f8a9b0c1d2e3_add_prompt_insights_tables.py` | `preserve` | Published custom migrations and their existing schema/data history are immutable; no drop, rewrite, or destructive cleanup. Gate: synthetic migration fixture/sentinel check only. | Task 3 migration gate; Task 4 integration |
+| `backend/open_webui/migrations/versions/e304e2e7c45a_merge_v0_12_0_fork_heads.py` | `adapt` | Do not replay or rewrite the published revision; represent any required reconciliation with a new non-destructive migration. Gate: migration graph and fixture upgrade. | Task 3 migration gate; Task 4 integration |
+| `backend/open_webui/test/middleware/__init__.py`, `backend/open_webui/test/middleware/access_log_route_coverage.py` | `preserve` | Keep test package/helper support for exact route inventory checks; no runtime effect. Gate: run with the route-coverage test. | Task 3 NIS2 gate |
+| `backend/open_webui/test/middleware/test_access_log.py`, `backend/open_webui/test/middleware/test_access_log_route_coverage.py`, `backend/open_webui/test/middleware/test_access_log_runtime.py` | `preserve` | Retain regression coverage for route policy, success/failure audit events and privacy/redaction. Gate: execute focused suite with external network disabled. | Task 3 NIS2 gate |
+| `backend/open_webui/test/utils/test_automations_audit.py` | `preserve` | Regression coverage for automation audit outcomes. Gate: focused pytest with synthetic users/fixtures. | Task 3 NIS2 gate |
+| `backend/open_webui/test/models/test_migration_v0120_reconciliation.py`, `backend/open_webui/test/models/test_migration_v0124_reconciliation.py` | `preserve` | Preserve migration ancestry/data sentinels, repeat-upgrade and disposable DB coverage; add checkpoint cases only as required. Gate: temporary SQLite fixtures; other engines remain unverified unless separately isolated. | Task 3 migration gate |
+| `backend/open_webui/test/routers/test_v0114_admin_guards.py`, `backend/open_webui/test/routers/test_v0120_mfa_oauth.py` | `preserve` | Retain admin authorization and mocked MFA/OIDC/OAuth/SCIM regression coverage. Gate: focused tests with synthetic identities and provider mocks. | Task 3 auth gate |
+| `backend/open_webui/test/routers/test_v0120_audio_validation.py` | `preserve` | Regression coverage for audio input/path validation. Gate: focused pytest; no external service. | Task 3 audio gate |
+| `backend/open_webui/test/routers/test_v0120_shared_chat_analytics.py` | `adapt` | Despite its filename, retain only shared-chat ownership, actor/message attribution, standard token accounting and audit behavior; remove custom routing usage interfaces. Gate: shared-chat suite against target behavior. | Task 3 chat/analytics gate |
+| `backend/open_webui/test/routers/test_v0124_analytics_surface.py` | `upstream-standard` | Keep only as a parity/retirement guard: standard analytics endpoints remain; removed Prompt Insights/routing endpoints stay absent. Gate: focused analytics-surface pytest. | Task 3 analytics gate |
+| `backend/open_webui/test/retrieval/test_web_loader_safety.py` | `preserve` | Keep SSRF, TLS, redirects, proxy and cleanup regression checks. Gate: focused tests with outbound network disabled and mocks. | Task 3 retrieval gate |
+| `backend/open_webui/test/utils/test_mcp_v0120.py` | `adapt` | Preserve timeout/refresh/cleanup assertions but update to pinned MCP SDK and mock-only provider contracts. Gate: focused MCP pytest with sockets/network denied. | Task 3 MCP gate |
+| `backend/open_webui/test/utils/test_changelog_env.py` | `preserve` | Guard changelog parsing compatibility and backend import behavior. Gate: focused test plus backend import check. | Task 3 smoke gate |
+| `src/lib/apis/openai/index.ts`, `src/lib/apis/openai/index.test.ts` | `adapt` | Preserve fallback for non-JSON HTTP error responses; update to the target API contract. Gate: `rtk npm run test:frontend -- --run src/lib/apis/openai/index.test.ts`. | Task 3 frontend gate |
+| `src/lib/components/admin/Settings/Connections.svelte`, `src/lib/components/admin/Settings/Connections/OllamaConnection.svelte`, `src/lib/components/admin/Settings/Connections/OpenAIConnection.svelte`, `src/lib/components/admin/Settings/connections-save.ts`, `src/lib/components/admin/Settings/Connections.save.test.ts` | `adapt` | Await submit/refresh persistence; emit save only after successful persistence and preserve rejection behavior. Gate: `rtk npm run test:frontend -- --run src/lib/components/admin/Settings/Connections.save.test.ts`. | Task 3 frontend gate |
+
+### Historical documentation and patch archives: `provenance`
+
+The following **60 paths** are historical records, prior decision inventories, specs/plans,
+patch archives, or patch documentation. Retain them as provenance only. Do not `git apply`
+them, restore archived custom analytics, or use them as runtime input. For each path the
+focused check is that it remains archival and is not included in an integration patch/build;
+owner: Task 2 (patch scope review), with later checkpoint owners repeating the check as needed.
+
+Historical reports:
+
+- `.superpowers/sdd/2026-09-08-integration-v0.11.3/final-fix-report.md`
+- `docs/reconciliation/2026-10-28-reconcile-v0.12.4.md`
+
+Historical plans:
+
+- `docs/superpowers/plans/2026-06-22-analytics-cross-filter-routing-implementation-plan.md`
+- `docs/superpowers/plans/2026-06-24-routing-cross-filter.md`
+- `docs/superpowers/plans/2026-07-31-analytics-model-usage-ux.md`
+- `docs/superpowers/plans/2026-09-08-integration-v0.11.3.md`
+- `docs/superpowers/plans/2026-09-09-sonarqube-high-critical-security.md`
+- `docs/superpowers/plans/2026-10-12-reconcile-v0.12.0.md`
+- `docs/superpowers/plans/2026-10-27-reconcile-v0.12.4.md`
+
+Historical specs:
+
+- `docs/superpowers/specs/2026-06-22-analytics-cross-filter-routing-design.md`
+- `docs/superpowers/specs/2026-06-24-routing-cross-filter-design.md`
+- `docs/superpowers/specs/2026-07-31-analytics-model-usage-ux-design.md`
+- `docs/superpowers/specs/2026-10-12-reconcile-v0.12.0-design.md`
+
+Historical patch files and patch documentation:
+
+- `patches/0001-chore-reconcile-fork-customizations-onto-v0.10.2-bas.patch`
+- `patches/0001-chore-reconcile-fork-customizations-onto-v0.11.3-base.patch`
+- `patches/0001-chore-reconcile-fork-customizations-onto-v0.12.0-base.patch`
+- `patches/0001-feat-analytics-add-TTFT-Token-s-and-error-metrics-as.patch`
+- `patches/0002-chore-bump-version-to-0.10.2-260701.patch`
+- `patches/0002-chore-bump-version-to-0.11.3-260909.patch`
+- `patches/0002-feat-analytics-add-TTFT-Token-s-and-error-metrics-as.patch`
+- `patches/0002-feat-analytics-add-TTFT-error-UI-1h-filter-cross-fil.patch`
+- `patches/0003-fix-analytics-restore-userId-modelId-cross-filter-pa.patch`
+- `patches/0003-fix-await-save-handlers-before-dispatching-save-even.patch`
+- `patches/0004-feat-custom-access-log-NIS2-compliant.patch`
+- `patches/0004-fix-await-save-handlers-before-dispatching-save-even.patch`
+- `patches/0004-fix-enhance-path-validation-and-sanitization-for-fil.patch`
+- `patches/0005-feat-Enhance-NIS2-compliance-in-access-logging-and-a.patch`
+- `patches/0005-feat-custom-access-log-NIS2-compliant.patch`
+- `patches/0006-feat-Enhance-NIS2-compliance-in-access-logging-and-a.patch`
+- `patches/0006-feat-apply-patches-0007-NIS2-access_log-full-impl-oa.patch`
+- `patches/0007-feat-Implement-thread-safe-caching-for-user-context-.patch`
+- `patches/0007-feat-apply-patches-0007-NIS2-access_log-full-impl-oa.patch`
+- `patches/0007-feat-nis2-add-NIS2-rules-for-6-new-v0.9.6-endpoints-.patch`
+- `patches/0008-chore-bump-version-to-0.9.6-040626.patch`
+- `patches/0008-feat-Invalidate-access-log-cache-on-OAuth-session-up.patch`
+- `patches/0008-feat-add-routing-analytics-endpoints-RoutingUsage-co.patch`
+- `patches/0009-feat-Enhance-NIS2-compliance-in-access-logging-middl.patch`
+- `patches/0009-fix-analytics-add-merge_routing_usage-helper-for-rou.patch`
+- `patches/0010-Enhance-access-log-middleware-with-additional-regex-.patch`
+- `patches/0010-chore-bump-version-to-0.10.1-260630.patch`
+- `patches/0011-feat-audit-OIDC-OAuth2-callback-track-AUTH_OIDC_LOGI.patch`
+- `patches/0012-feat-extract-OIDC-claims-from-response-Set-Cookie-in.patch`
+- `patches/0013-feat-log-OIDC-claims-on-both-success-and-failed-logi.patch`
+- `patches/0014-feat-log-full-OIDC-token-claims-in-AUTH_OIDC_LOGIN-a.patch`
+- `patches/0015-feat-nis2-add-NIS2-rules-for-v0.9.x-new-endpoints-au.patch`
+- `patches/0016-docs-nis2-update-access_log.py-module-docstring-for-.patch`
+- `patches/0017-feat-nis2-update-access-log-for-v0.9.5-fix-signout-P.patch`
+- `patches/0018-feat-nis2-add-task-calendar-scheduled-automation-log.patch`
+- `patches/0019-test-nis2-add-128-tests-for-NIS2-access-log-middlewa.patch`
+- `patches/2026-06-21-routing-analytics-open-webui.patch`
+- `patches/README.md`
+- `patches/integration-v0.11.3-customizations-files.txt`
+- `patches/integration-v0.11.3-customizations-from-main.patch`
+- `patches/integration-v0.11.4-customizations-files.txt`
+- `patches/integration-v0.11.4-customizations-from-main.patch`
+- `patches/integration-v0.12.0-customizations-files.txt`
+- `patches/integration-v0.12.0-decisions.md`
+- `patches/integration-v0.12.4-customizations-files.txt`
+- `patches/integration-v0.12.4-customizations-from-main.patch`
+- `patches/integration-v0.12.4-decisions.md`
+
+## Evidence, isolation, and open concerns
+
+- Comparison source is the clean pinned candidate/target tree diff only. No uncommitted files,
+  session archives, patch archives, or primary-checkout content were used as runtime input.
+- Candidate comparison evidence: `rtk git diff --stat
+  33c1978d5bad52a31df75ea55143025dfad18d16
+  9293b7b270cf891d28edc57c7062020b92628e6e` reports 112 paths,
+  256,182 insertions and 106 deletions. Those totals are dominated by archival plans/patches;
+  they are not a runtime-code delta estimate.
+- Future application-test isolation: fixture/synthetic data, temporary SQLite or other
+  explicitly disposable test databases, mocked providers, sockets and external network
+  disabled. The backend baseline was **not run** because network isolation was not established.
+- Frontend baseline is **unverified / not passing evidence**: Node reports `v26.13.1` (outside
+  the repository's supported Node 18.13–22 range), `node_modules` is absent, and Vitest is
+  unavailable. No frontend test command was run in Task 1.
+- Historical v0.12.4 report/test results are prior-run evidence only, not a verification of
+  this worktree or any v0.13.x checkpoint. That report also records an unresolved shared-chat
+  authorization expectation that failed on its unchanged upstream baseline; Task 3 must
+  reproduce/resolve and document it before treating that test as a gate.
+- No checkpoint merge SHA, test pass, release approval, CISO GO, push, tag, or deployment is
+  claimed. The only required Task 1 validation is this inventory/ref review and a clean
+  `rtk git diff --check`.
