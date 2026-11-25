@@ -302,10 +302,14 @@ exits 1 for both trees. The build and tests used the same frozen tree
 `799d53e236b3882d2538609c73be7c7d7df0bc4e`. Crypto verification passed in its prebuild hook.
 
 The [checkpoint evidence manifest](../docs/reconciliation/evidence/2026-11-25-v0.12.5-checkpoint-manifest.json)
-has SHA-256 `c79e2604de23e93583f60defa66abb9d3c66d333fdf568ad5376d134c67bac9f` and binds
+has SHA-256 `5376d50c2d80f2139644d0233495818a859bf97ddbb13ec050e19e8478cb50db` and binds
 commands, source trees, and retained compressed outputs. The final build downloaded only from
 the authorized hosts; `files.pythonhosted.org` URLs in the fetch evidence are verified local
 cache reads, not network requests. This is checkpoint evidence, not release scan evidence or GO.
-The independent re-review passed; advancement remains blocked pending user go-ahead.
+The independent re-review passed. The previous manifest hash
+`c79e2604de23e93583f60defa66abb9d3c66d333fdf568ad5376d134c67bac9f` remains recorded in
+checkpoint commit `a8537344eb8de378f6385b78151c6379e85aeaf7`; the updated manifest adds only
+the local evidence ref `refs/evidence/v0.12.5-validated-tree`.
 
-User go-ahead for v0.13.0 is **not** recorded.
+User go-ahead for v0.13.0 was received on 2026-11-25 via the coordinator, after checkpoint
+`a8537344eb8de378f6385b78151c6379e85aeaf7`. It does not authorize v0.13.4, publication or deployment.

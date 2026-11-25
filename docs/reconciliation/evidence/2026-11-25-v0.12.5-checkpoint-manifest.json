@@ -2,6 +2,7 @@
   "checkpoint": "v0.12.5",
   "tested_source_tree": "799d53e236b3882d2538609c73be7c7d7df0bc4e",
   "build_source_tree": "799d53e236b3882d2538609c73be7c7d7df0bc4e",
+  "local_evidence_ref": "refs/evidence/v0.12.5-validated-tree (local only; not pushed)",
   "final_commit_note": "This manifest and ledger update are added after validation; no application or test source changes are allowed afterward.",
   "scope": "Checkpoint test evidence; not release security scan evidence or GO.",
   "commands": {
