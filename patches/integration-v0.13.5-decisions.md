@@ -1,13 +1,28 @@
 # Open WebUI v0.13.5 reconciliation — frozen refs and decision ledger
 
 Status: Task 1 inventory only. No upstream merge, application edit, test run, release, or
-checkpoint approval is recorded here.
+checkpoint approval is recorded here. Permission to start the first merge and approval of a
+checkpoint after its gates are separate decisions; neither is recorded here.
 
 ## Frozen references and ancestry
 
 All commit IDs below are full SHA-1 object IDs. Upstream checkpoints were fetched from the
-`upstream` remote into locally unused `refs/tags/upstream-v*` refs, after checking those exact
-local refs were absent. They resolve to the pinned commits listed in the approved plan.
+`upstream` remote into `refs/tags/upstream-v0.12.5`, `-v0.13.0`, `-v0.13.4` and `-v0.13.5`.
+The pre-fetch check covered only the names `v0.12.5`, `v0.13.0`, `v0.13.4`, `v0.13.5` and
+`upstream/v*` (all absent); it did **not** check the `upstream-v*` destination names, so their
+prior absence is not established. The fetch reported 11 new refs; the plain `v*` tags now also
+exist locally at the same SHAs (consistent with tag auto-following, not independently proven).
+Post-fetch the `upstream-v*` refs resolve to the pinned commits listed in the approved plan.
+
+Worktree: this is a linked git worktree (git-dir `.git/worktrees/fparacchini-crispy-doodle`
+differs from the common dir), separate from the main checkout, which has uncommitted changes
+that were not touched. Its creation was done outside this task's recorded commands; only its
+current linked state was verified.
+
+In the table below, the Fork/source and Upstream target columns are **comparison refs**.
+The **actual merge inputs** for each checkpoint are the previously approved integration HEAD
+(for the first checkpoint, candidate `9293…`) and the upstream target tag SHA; the merge
+base column is a measurement, not an input.
 
 | Checkpoint / comparison | Fork/source SHA | Upstream target SHA | Merge base / previous checkpoint | Merge SHA |
 | --- | --- | --- | --- | --- |
@@ -54,8 +69,9 @@ preservation decision is inferred from these counts.
 - All future application tests must use synthetic fixtures and disposable/temporary
   databases; disable external network access for test runs. Never use real services, production
   databases/data, uncommitted workspace content, or archived patch files as runtime input.
-- The current task authorizes this ledger only. The first merge/checkpoint remains pending an
-  explicit user approval after its gates; no release GO is implied.
+- This task authorizes this ledger only. Starting the first merge requires separate explicit
+  permission. Accepting that checkpoint requires a further explicit approval after its review
+  and gates. No release GO is implied.
 
 ## Candidate delta: per-path decisions
 
@@ -83,9 +99,9 @@ the provenance section.
 | `backend/open_webui/routers/audio/__init__.py` | `preserve` | Preserve audio path validation/sanitization while adapting only target router interfaces. Gate: audio validation tests. | Task 3 audio gate; Task 4 integration |
 | `backend/open_webui/utils/chat.py` | `adapt` | Preserve non-analytics Ollama header stripping; shared-chat behavior must use upstream token/ownership contracts. Gate: focused shared-chat regression and target chat tests. | Task 3 chat gate; Task 4 integration |
 | `backend/open_webui/migrations/versions/28f62ff35ad1_merge_v0_11_3_integration_heads.py` | `preserve` | Existing published merge revision is immutable; retain its revision ID and parents. Gate: migration ancestry/fixture upgrade. | Task 3 migration gate; Task 4 integration |
-| `backend/open_webui/migrations/versions/3a9d5e7c1b42_merge_v0_12_4_integration_heads.py` | `adapt` | Preserve as published history; if a later target requires a graph merge, add a new revision rather than rewrite this one. Verify single intentional Alembic head and sentinel data preservation. | Task 3 migration gate; Task 4 integration |
+| `backend/open_webui/migrations/versions/3a9d5e7c1b42_merge_v0_12_4_integration_heads.py` | `preserve` | Immutable published revision; never edit. Any needed graph merge is a new revision tracked separately below. Verify single intentional Alembic head and sentinel data preservation. | Task 3 migration gate; Task 4 integration |
 | `backend/open_webui/migrations/versions/6c7d8e9f0a1b_add_prompt_insights_active_claim.py`, `backend/open_webui/migrations/versions/f8a9b0c1d2e3_add_prompt_insights_tables.py` | `preserve` | Published custom migrations and their existing schema/data history are immutable; no drop, rewrite, or destructive cleanup. Gate: synthetic migration fixture/sentinel check only. | Task 3 migration gate; Task 4 integration |
-| `backend/open_webui/migrations/versions/e304e2e7c45a_merge_v0_12_0_fork_heads.py` | `adapt` | Do not replay or rewrite the published revision; represent any required reconciliation with a new non-destructive migration. Gate: migration graph and fixture upgrade. | Task 3 migration gate; Task 4 integration |
+| `backend/open_webui/migrations/versions/e304e2e7c45a_merge_v0_12_0_fork_heads.py` | `preserve` | Immutable published revision; never edit or replay. Any reconciliation is a new non-destructive revision tracked separately below. Gate: migration graph and fixture upgrade. | Task 3 migration gate; Task 4 integration |
 | `backend/open_webui/test/middleware/__init__.py`, `backend/open_webui/test/middleware/access_log_route_coverage.py` | `preserve` | Keep test package/helper support for exact route inventory checks; no runtime effect. Gate: run with the route-coverage test. | Task 3 NIS2 gate |
 | `backend/open_webui/test/middleware/test_access_log.py`, `backend/open_webui/test/middleware/test_access_log_route_coverage.py`, `backend/open_webui/test/middleware/test_access_log_runtime.py` | `preserve` | Retain regression coverage for route policy, success/failure audit events and privacy/redaction. Gate: execute focused suite with external network disabled. | Task 3 NIS2 gate |
 | `backend/open_webui/test/utils/test_automations_audit.py` | `preserve` | Regression coverage for automation audit outcomes. Gate: focused pytest with synthetic users/fixtures. | Task 3 NIS2 gate |
@@ -93,12 +109,17 @@ the provenance section.
 | `backend/open_webui/test/routers/test_v0114_admin_guards.py`, `backend/open_webui/test/routers/test_v0120_mfa_oauth.py` | `preserve` | Retain admin authorization and mocked MFA/OIDC/OAuth/SCIM regression coverage. Gate: focused tests with synthetic identities and provider mocks. | Task 3 auth gate |
 | `backend/open_webui/test/routers/test_v0120_audio_validation.py` | `preserve` | Regression coverage for audio input/path validation. Gate: focused pytest; no external service. | Task 3 audio gate |
 | `backend/open_webui/test/routers/test_v0120_shared_chat_analytics.py` | `adapt` | Despite its filename, retain only shared-chat ownership, actor/message attribution, standard token accounting and audit behavior; remove custom routing usage interfaces. Gate: shared-chat suite against target behavior. | Task 3 chat/analytics gate |
-| `backend/open_webui/test/routers/test_v0124_analytics_surface.py` | `upstream-standard` | Keep only as a parity/retirement guard: standard analytics endpoints remain; removed Prompt Insights/routing endpoints stay absent. Gate: focused analytics-surface pytest. | Task 3 analytics gate |
+| `backend/open_webui/test/routers/test_v0124_analytics_surface.py` | `adapt` | Retained fork test; adapt to the target as a parity/retirement guard: standard analytics endpoints remain; removed Prompt Insights/routing endpoints stay absent. Gate: focused analytics-surface pytest. | Task 3 analytics gate |
 | `backend/open_webui/test/retrieval/test_web_loader_safety.py` | `preserve` | Keep SSRF, TLS, redirects, proxy and cleanup regression checks. Gate: focused tests with outbound network disabled and mocks. | Task 3 retrieval gate |
 | `backend/open_webui/test/utils/test_mcp_v0120.py` | `adapt` | Preserve timeout/refresh/cleanup assertions but update to pinned MCP SDK and mock-only provider contracts. Gate: focused MCP pytest with sockets/network denied. | Task 3 MCP gate |
 | `backend/open_webui/test/utils/test_changelog_env.py` | `preserve` | Guard changelog parsing compatibility and backend import behavior. Gate: focused test plus backend import check. | Task 3 smoke gate |
 | `src/lib/apis/openai/index.ts`, `src/lib/apis/openai/index.test.ts` | `adapt` | Preserve fallback for non-JSON HTTP error responses; update to the target API contract. Gate: `rtk npm run test:frontend -- --run src/lib/apis/openai/index.test.ts`. | Task 3 frontend gate |
 | `src/lib/components/admin/Settings/Connections.svelte`, `src/lib/components/admin/Settings/Connections/OllamaConnection.svelte`, `src/lib/components/admin/Settings/Connections/OpenAIConnection.svelte`, `src/lib/components/admin/Settings/connections-save.ts`, `src/lib/components/admin/Settings/Connections.save.test.ts` | `adapt` | Await submit/refresh persistence; emit save only after successful persistence and preserve rejection behavior. Gate: `rtk npm run test:frontend -- --run src/lib/components/admin/Settings/Connections.save.test.ts`. | Task 3 frontend gate |
+
+### New migration revisions (tracked separately)
+
+None created in Task 1. Any new Alembic revision needed by a checkpoint is recorded here by
+Task 3/4 with its own revision ID, parents and gate; published revisions above stay unchanged.
 
 ### Historical documentation and patch archives: `provenance`
 
