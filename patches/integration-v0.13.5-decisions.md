@@ -19,7 +19,12 @@ subagent-driven-development e using-git-worktrees; il worktree corrente è già 
 environment identifies this as an existing app-managed worktree, and the round-1 git-dir/common-dir
 check shows a linked worktree. That is the supplied evidence of reuse under the workflow's Step 0
 (the full Step 0 transcript was not supplied to this task). No worktree was created, and no
-unrecorded commands are claimed. Only this worktree is used.
+unrecorded commands are claimed. Fix round 1 included a read-only status check in the main
+checkout, in breach of the worktree-only restriction already in force. The check is disclosed in
+[the Task 1 report](../.superpowers/sdd/2026-11-25-reconcile-v0.13.5/task-1-report.md) and
+was previously reported to the coordinator; that message is not a permanent record. For this
+fourth fix round and subsequent work, access remains limited to this worktree; the main
+checkout must not be accessed.
 
 ### Comparison refs (upstream-only measurements; not merge inputs)
 
