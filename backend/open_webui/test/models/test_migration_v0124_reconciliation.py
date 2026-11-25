@@ -163,7 +163,8 @@ def test_single_merge_head_joins_upstream_and_fork_heads():
     scripts = _scripts()
     heads = scripts.get_heads()
     assert len(heads) == 1
-    assert set(scripts.get_revision(heads[0]).down_revision) == {UPSTREAM_HEAD, FORK_HEAD}
+    assert set(scripts.get_revision('3a9d5e7c1b42').down_revision) == {UPSTREAM_HEAD, FORK_HEAD}
+    assert set(scripts.get_revision(heads[0]).down_revision) == {'3a9d5e7c1b42', 'e42c8f710a36'}
 
 
 def test_empty_database_upgrades_to_single_head(tmp_path):

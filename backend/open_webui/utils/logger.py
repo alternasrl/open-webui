@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import sys
 import traceback
 from typing import TYPE_CHECKING
@@ -102,6 +103,8 @@ class InterceptHandler(logging.Handler):
         It transforms the standard `LogRecord` into a format compatible with Loguru
         and passes it to Loguru's logger.
         """
+        if record.name == 'uvicorn.access':
+            return
         try:
             level = logger.level(record.levelname).name
         except ValueError:
@@ -113,6 +116,8 @@ class InterceptHandler(logging.Handler):
             depth += 1
 
         message = record.getMessage()
+        if record.name == 'uvicorn.error':
+            message = re.sub(r'("WebSocket )[^"]*(")', r'\1[redacted]\2', message)
         logger.opt(depth=depth, exception=record.exc_info).bind(**self._get_extras()).log(level, message)
         if ENABLE_OTEL and ENABLE_OTEL_LOGS:
             from open_webui.utils.telemetry.logs import otel_handler
@@ -226,7 +231,12 @@ def start_logger():
 
     for uvicorn_logger_name in AUDIT_UVICORN_LOGGER_NAMES:
         uvicorn_logger = logging.getLogger(uvicorn_logger_name)
-        uvicorn_logger.setLevel(GLOBAL_LOG_LEVEL)
+        uvicorn_logger.setLevel(logging.WARNING if uvicorn_logger_name == 'uvicorn.access' else GLOBAL_LOG_LEVEL)
         uvicorn_logger.handlers = [InterceptHandler()]
+
+    access_logger = logging.getLogger('uvicorn.access')
+    access_logger.setLevel(logging.WARNING)
+    access_logger.handlers = [InterceptHandler()]
+    access_logger.propagate = False
 
     logger.info(f'GLOBAL_LOG_LEVEL: {GLOBAL_LOG_LEVEL}')

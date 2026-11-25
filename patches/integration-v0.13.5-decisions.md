@@ -1,8 +1,7 @@
 # Open WebUI v0.13.5 reconciliation — frozen refs and decision ledger
 
-Status: Task 1 inventory only. No upstream merge, application edit, test run, release, or
-checkpoint approval is recorded here. Authority to start the `v0.12.5` merge is cited under Global rulings; no later
-checkpoint permission or gate approval is recorded here.
+Status: v0.12.5 and v0.13.0 checkpoint integrations are recorded below. User go-ahead for
+v0.13.4 remains required; no release or deployment is authorized by a checkpoint gate.
 
 ## Frozen references and ancestry
 
@@ -44,7 +43,7 @@ measurement, not an input.
 | Checkpoint | Integration parent (merge parent 1) | Upstream parent (merge parent 2) | Merge SHA |
 | --- | --- | --- | --- |
 | `v0.12.5` | `24e2ed1f2baca5fe899b72585bb9c73dc0c95d21` (integration HEAD at merge start; candidate `9293…` is its ancestor). Merge base with upstream: `33c1978d5bad52a31df75ea55143025dfad18d16` | `f7ac7ee10962ddec0017f5c29b6740d9b9c5faca` | This merge commit. Same-tree checkpoint checks and independent review passed; advancement requires explicit user go-ahead. See checkpoint evidence below. |
-| `v0.13.0` | Merge SHA of the accepted `v0.12.5` checkpoint | `c38885a1a737da4968f157092f304f3b5481d0bf` | **Pending** |
+| `v0.13.0` | `fa52338d1e8fc690402ae2e64b3e919d0b16d56a` | `c38885a1a737da4968f157092f304f3b5481d0bf` | This merge commit; see checkpoint evidence below. |
 | `v0.13.4` | Merge SHA of the accepted `v0.13.0` checkpoint | `0666e59d26a4d056e0bacee41742486badd71cf8` | **Pending** |
 | `v0.13.5` | Merge SHA of the accepted `v0.13.4` checkpoint | `926f826eaef6179c092a936eede6c7363e425975` | **Pending** |
 
@@ -146,6 +145,8 @@ Task 3/4 with its own revision ID, parents and gate; published revisions above s
   cycles, single head, empty DB, `e304e2e7c45a` and `3a9d5e7c1b42` fixtures upgraded twice with
   auth/chat/Prompt Insights sentinels unchanged) passed on SQLite; the three PostgreSQL cases
   passed separately on a disposable container for the same tested tree. See checkpoint evidence below.
+- `v0.13.0`: new no-op merge revision `5b7c9e2f4a61` has parents `3a9d5e7c1b42` and
+  `e42c8f710a36`, preserving published revisions; graph and synthetic upgrade tests passed.
 
 ### Historical documentation and patch archives: `provenance`
 
@@ -250,7 +251,7 @@ Historical patch files and patch documentation:
   claimed. The only required Task 1 validation is this inventory/ref review and a clean
   `rtk git diff --check`.
 
-## v0.12.5 checkpoint evidence (Task 2/3) — gate passed, awaiting go-ahead
+## v0.12.5 checkpoint evidence (Task 2/3) — gate passed
 
 Merge `git merge --no-ff --no-commit f7ac7ee…` onto `24e2ed1f2…` is recorded by this merge
 commit. Command log: `.superpowers/sdd/2026-11-25-reconcile-v0.13.5/task-2-report.md`.
@@ -313,3 +314,28 @@ the local evidence ref `refs/evidence/v0.12.5-validated-tree`.
 
 User go-ahead for v0.13.0 was received on 2026-11-25 via the coordinator, after checkpoint
 `a8537344eb8de378f6385b78151c6379e85aeaf7`. It does not authorize v0.13.4, publication or deployment.
+
+## v0.13.0 checkpoint evidence — gate passed, awaiting go-ahead
+
+The merge uses parent `fa52338d1e8fc690402ae2e64b3e919d0b16d56a` and upstream
+`c38885a1a737da4968f157092f304f3b5481d0bf`. The validated test and build tree is
+`36df32f5bcec520255c3b36e57675fda713aa275`, retained locally at
+`refs/evidence/v0.13.0-validated-tree`; only this ledger and checkpoint evidence were added
+after validation. Standard analytics runtime and UI match the upstream target byte for byte.
+
+The controller ran the backend suite (942 passed, four skips covered by separate SCIM and
+disposable PostgreSQL runs), enabled SCIM (one passed), PostgreSQL migration cases (three
+passed), frontend tests (14 passed), and build with crypto verification. Normalized Svelte
+diagnostics show zero additions and 36 removals; `npm run check` exits 1 on both upstream and
+the merged candidate. The real Uvicorn loopback check passed for HTTP/WebSocket log privacy.
+All tests used synthetic data; the PostgreSQL container and network were removed.
+
+The [checkpoint evidence manifest](../docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint-manifest.json)
+has SHA-256 `7aab3d4fed4f493adc84baddfef8eeb4589c022ca87daf79b043ac11a3a27946`.
+Build network responses were limited to `pypi.org` and `cdn.jsdelivr.net`; URLs for
+`files.pythonhosted.org` in the evidence refer to verified local cache reads. This is
+checkpoint evidence, not release scans or release GO. Independent review covered overlapping
+customizations, audit privacy, and the final automation persistence/cancellation fixes.
+The conflict resolver used non-`rtk` commands and abbreviated part of its command log;
+this is a recorded command-convention/evidence deviation, with no reported network or
+main-checkout access. No v0.13.4 work, publication or deployment is authorized by this gate.

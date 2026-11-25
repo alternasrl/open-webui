@@ -11,7 +11,7 @@ run the script manually.
 import re
 
 import pytest
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, APIWebSocketRoute
 from open_webui.middleware.access_log import _classify_action
 from open_webui.middleware.audit_routes import ROUTE_POLICIES
 from starlette.routing import Mount
@@ -33,6 +33,19 @@ def test_route_coverage_report_has_no_issues():
     counts = coverage_counts()
     assert counts['unclassified'] == 0
     assert counts['classified'] + counts['exempt'] == counts['total']
+
+
+def test_terminal_browser_websocket_is_mounted_on_audited_handler():
+    from open_webui.routers.terminals import browser_ws
+
+    routes = [
+        route
+        for route in app.routes
+        if isinstance(route, APIWebSocketRoute)
+        and route.path == '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{kind}'
+    ]
+    assert len(routes) == 1
+    assert routes[0].endpoint is browser_ws
 
 
 def test_new_opaque_business_mount_is_not_a_technical_exception(monkeypatch):
@@ -74,7 +87,7 @@ def test_catalog_loss_cannot_hide_behind_existing_regex(monkeypatch):
 )
 @pytest.mark.parametrize('suffix', ['', '/'])
 def test_required_action_matches_concrete_route(method, path, action, suffix):
-    path = re.sub(r'\{[^}]+\}', 'target', path) + suffix
+    path = re.sub(r'\{[^}]+\}', 'target', path).rstrip('/') + suffix
     classified, security = _classify_action(method, path)
     assert classified == action
     if action in {'WORKSPACE_HISTORY_READ', 'SKILL_FILE_READ', 'GROUP_MEMBERS_READ', 'TOOL_SPECS_READ'}:

@@ -901,6 +901,9 @@ def _extract_event_object_ref(
     those IDs in the object reference without logging request payloads or
     exported content.
     """
+    if re.match(r'^/api/v1/terminals/[^/]+/browser/view/', path):
+        return None, None
+
     if method == 'GET' and path == '/api/v1/models/export' and query_params is not None:
         raw_ids = query_params.getlist('ids') if hasattr(query_params, 'getlist') else []
         ids: list[str] = []
@@ -1232,6 +1235,25 @@ def log_scheduled_activity(
     logger.warning(log_msg)
 
 
+def _extract_correlation_id(headers) -> Optional[str]:
+    value = headers.get('X-Request-ID') or headers.get('X-Correlation-ID') or headers.get('X-Azure-Ref')
+    return _sanitize_audit_object_id(value[:200]) if value else None
+
+
+def log_terminal_browser_handshake(user, server_id: str, status_code: int, headers) -> None:
+    email = quote(str(getattr(user, 'email', None) or getattr(user, 'id', None) or 'anonymous')[:200], safe='@.-_')
+    role = _sanitize_audit_object_id(str(getattr(user, 'role', None) or '-')[:200])
+    server_id = _sanitize_audit_object_id(str(server_id)[:200])
+    outcome = _outcome_from_status(status_code)
+    correlation_id = _extract_correlation_id(headers) or '-'
+    logging.getLogger('open_webui.access').warning(
+        f'email={email} | session_id=- | correlation_id={correlation_id} | oidc_sub=- | mfa=- | role={role} | '
+        f'action=TERMINAL_BROWSER_WS | outcome={outcome} | nis2=Y | object=terminal:{server_id} | '
+        f'ua=- | - - "WEBSOCKET /api/v1/terminals/{{server_id}}/browser/view/{{sid}}/{{ticket}}/{{kind}}" '
+        f'{status_code}'
+    )
+
+
 class AccessLogMiddleware:
     """NIS2-compliant access logging middleware for Open WebUI.
 
@@ -1479,13 +1501,7 @@ class AccessLogMiddleware:
 
     def _get_correlation_id(self, request: Request) -> Optional[str]:
         """Extract correlation ID from WAF/ADSSPM/Azure Front Door."""
-        value = (
-            request.headers.get('X-Request-ID')
-            or request.headers.get('X-Correlation-ID')
-            or request.headers.get('X-Azure-Ref')
-            or None
-        )
-        return _sanitize_audit_object_id(value[:200]) if value else None
+        return _extract_correlation_id(request.headers)
 
     def _get_client_ip(self, request: Request) -> str:
         """

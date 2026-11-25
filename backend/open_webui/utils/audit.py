@@ -259,7 +259,9 @@ class AuditLoggingMiddleware:
         request.state.audit_level = self.audit_level.value
         policy = match_route_policy(request.method, request.url.path)
         private_payload = policy and (
-            policy.action.startswith(('APP_', 'CHANNEL_', 'CONFIG_', 'USER_VARIABLES_', 'ANALYTICS_SESSION'))
+            policy.action.startswith(
+                ('APP_', 'CHANNEL_', 'COMMENT_', 'CONFIG_', 'NOTIFICATION_INBOX_', 'USER_VARIABLES_', 'ANALYTICS_SESSION')
+            )
             or policy.action
             in {
                 'CALENDAR_ACCESS_UPDATE',
@@ -268,6 +270,9 @@ class AuditLoggingMiddleware:
                 'NOTE_PAGES_UPDATE',
                 'USER_API_KEY_ROTATE',
                 'USER_API_KEY_DELETE',
+                'CHAT_TASK_RESUME',
+                'AUTOMATION_RUN_READ',
+                'KNOWLEDGE_FILES_VALIDATE',
             }
         )
         capture_body = not private_payload and not (

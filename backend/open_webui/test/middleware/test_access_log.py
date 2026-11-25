@@ -60,6 +60,11 @@ def test_v0120_event_objects_have_only_sanitized_identifiers(method, path, expec
     assert _extract_event_object_ref(method, path) == expected
 
 
+def test_terminal_browser_proxy_path_never_becomes_a_resource_id():
+    path = '/api/v1/terminals/server/browser/view/sid/ticket-secret/files/private-content-secret'
+    assert _extract_event_object_ref('GET', path) == (None, None)
+
+
 def test_leaderboard_model_path_converter_keeps_history_action():
     assert (
         action_of('GET', '/api/v1/evaluations/leaderboard/org/model/history') == 'EVALUATION_LEADERBOARD_HISTORY_READ'

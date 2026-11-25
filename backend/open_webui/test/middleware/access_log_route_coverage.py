@@ -16,6 +16,33 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 REQUIRED_ACTIONS = {
+    ('POST', '/api/tasks/chat/{chat_id:path}/resume'): 'CHAT_TASK_RESUME',
+    ('GET', '/api/v1/automations/{id}/runs/{run_id}'): 'AUTOMATION_RUN_READ',
+    ('GET', '/api/v1/comments/'): 'COMMENT_LIST_READ',
+    ('POST', '/api/v1/comments/'): 'COMMENT_CREATE',
+    ('GET', '/api/v1/comments/context'): 'COMMENT_CONTEXT_READ',
+    ('GET', '/api/v1/comments/mentions'): 'COMMENT_MENTIONS_READ',
+    ('DELETE', '/api/v1/comments/{id}'): 'COMMENT_DELETE',
+    ('GET', '/api/v1/comments/{id}'): 'COMMENT_READ',
+    ('PATCH', '/api/v1/comments/{id}'): 'COMMENT_UPDATE',
+    ('DELETE', '/api/v1/comments/{id}/reactions'): 'COMMENT_REACTION_REMOVE',
+    ('PUT', '/api/v1/comments/{id}/reactions'): 'COMMENT_REACTION_ADD',
+    ('GET', '/api/v1/comments/{id}/replies'): 'COMMENT_REPLIES_READ',
+    ('POST', '/api/v1/comments/{id}/replies'): 'COMMENT_REPLY_CREATE',
+    ('POST', '/api/v1/knowledge/{id}/files/validate'): 'KNOWLEDGE_FILES_VALIDATE',
+    ('GET', '/api/v1/notifications/inbox'): 'NOTIFICATION_INBOX_READ',
+    ('GET', '/api/v1/notifications/inbox/count'): 'NOTIFICATION_INBOX_COUNT',
+    ('POST', '/api/v1/notifications/inbox/open'): 'NOTIFICATION_INBOX_OPEN',
+    ('PATCH', '/api/v1/notifications/inbox/{id}'): 'NOTIFICATION_INBOX_UPDATE',
+    ('DELETE', '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}'): 'TERMINAL_BROWSER_DELETE',
+    ('GET', '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}'): 'TERMINAL_BROWSER_READ',
+    ('HEAD', '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}'): 'TERMINAL_BROWSER_READ',
+    ('OPTIONS', '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}'): 'TERMINAL_BROWSER_OPTIONS',
+    ('PATCH', '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}'): 'TERMINAL_BROWSER_WRITE',
+    ('POST', '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}'): 'TERMINAL_BROWSER_WRITE',
+    ('PUT', '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}'): 'TERMINAL_BROWSER_WRITE',
+    ('POST', '/api/v1/tools/id/{id}/mcp/app/rpc'): 'TOOL_MCP_APP_RPC',
+    ('POST', '/api/v1/tools/id/{id}/toggle'): 'TOOL_TOGGLE',
     ('GET', '/api/v1/apps'): 'APP_LIST_READ',
     ('GET', '/api/v1/apps/{app_id}'): 'APP_READ',
     ('POST', '/api/v1/apps/manifest/preview'): 'APP_MANIFEST_PREVIEW',
@@ -137,7 +164,10 @@ def iter_runtime_routes() -> list[dict[str, object]]:
     for route in app.routes:
         if not isinstance(route, Route):
             continue
-        for method in sorted((route.methods or set()) - {'HEAD', 'OPTIONS'}):
+        methods = route.methods or set()
+        if route.path != '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}':
+            methods = methods - {'HEAD', 'OPTIONS'}
+        for method in sorted(methods):
             rows.append(
                 {
                     'method': method,

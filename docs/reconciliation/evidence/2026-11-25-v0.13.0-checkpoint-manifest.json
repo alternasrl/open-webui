@@ -1,0 +1,105 @@
+{
+  "checkpoint": "v0.13.0",
+  "parent": "fa52338d1e8fc690402ae2e64b3e919d0b16d56a",
+  "upstream": "c38885a1a737da4968f157092f304f3b5481d0bf",
+  "tested_source_tree": "36df32f5bcec520255c3b36e57675fda713aa275",
+  "build_source_tree": "36df32f5bcec520255c3b36e57675fda713aa275",
+  "local_evidence_ref": "refs/evidence/v0.13.0-validated-tree (local only; not pushed)",
+  "final_commit_note": "Only evidence and ledger are added after validation; no application or test source changes.",
+  "scope": "Checkpoint tests and build; not release security scan evidence or GO.",
+  "commands": {
+    "backend": ".superpowers/t2-pytest.sh candidate0130-final4 -q open_webui/test",
+    "scim": "PYTHON_DOTENV_DISABLED=1 SCIM_LIFECYCLE_TEST=isolated ENABLE_SCIM=true SCIM_AUTH_PROVIDER=oidc SCIM_TOKEN=test-only-scim-token .superpowers/t2-pytest.sh scim-0130-final4 -q open_webui/test/routers/test_scim_enabled_lifecycle.py",
+    "postgres": "sandbox-exec -f .superpowers/nd/deny-noproxy.sb .superpowers/venv/bin/python -m pytest -p no:cacheprovider -q backend/open_webui/test/models/test_migration_v0120_reconciliation.py::test_postgres_upgrade_creates_pending_files_index (TEST_POSTGRES_URL via local relay to disposable container)",
+    "frontend": ".superpowers/t2-sb.sh npm run test:frontend -- --run src/lib/components/admin/Settings/Connections.save.test.ts src/lib/apis/openai/index.test.ts --exclude '.superpowers/**'",
+    "build": "npm run build from git-archived tested tree under deny-noproxy sandbox and controlled pypi.org/cdn.jsdelivr.net proxy, Node 22, fetch recorder and verified wheel cache",
+    "uvicorn": "PYTHONPATH=backend sandbox-exec -f .superpowers/nd/deny-noproxy.sb .superpowers/venv/bin/python .superpowers/sdd/2026-11-25-reconcile-v0.13.5/test-uvicorn-browser-0130.py (synthetic loopback and database)",
+    "diagnostics": ".superpowers/t2-sb.sh npm run check -- --output machine on both trees; python3 .superpowers/sdd/2026-11-25-reconcile-v0.13.5/compare-0130.py"
+  },
+  "evidence": {
+    "backend_suite": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint/backend-0130-final4.log.gz",
+      "sha256": "ea36a39f264915633adb6251b4ff3f4dc287a44aa0d789e7c159b0b1b176b44f",
+      "uncompressed_sha256": "2cb1ad7eab810093ad54e7a3a697e15eb9cae87b52e8116a6508fbfc96c05e8e",
+      "result": "942 passed, 4 skipped: 3 PostgreSQL and 1 SCIM covered separately"
+    },
+    "scim_enabled": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint/scim-0130-final4.log.gz",
+      "sha256": "4df605f1b54802db26a08a0c1885f348cd194248a551ec1307c03fa87564cfbb",
+      "uncompressed_sha256": "155c03a119c595601279ec7045855c460ff5a1a2313cf24771d4cd4403211975",
+      "result": "1 passed"
+    },
+    "postgres": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint/postgres-0130-final4.log.gz",
+      "sha256": "36e826d16b5a99a798e0f7f7540da80d196746d6a6e66cf01d507bbab857e0a1",
+      "uncompressed_sha256": "3a3801cfa690fc69bcee664cc3d16bdc2e7639d245a98fb4bcbae9fbc4316c39",
+      "result": "3 passed; disposable PostgreSQL container and network removed"
+    },
+    "frontend": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint/frontend-0130-final4.log.gz",
+      "sha256": "8c6a3490ae9519934c6d8b2fd1a9a51d883098051b240cbd9617dafffe9b01aa",
+      "uncompressed_sha256": "d1c2dab6d806bce2472f900848786603277525ce91fc9b696fb9c6dc18a89556",
+      "result": "2 files, 14 passed"
+    },
+    "build": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint/build-0130-final4.log.gz",
+      "sha256": "4c658dad05ce0ddfb46cc6ad2f711dd9169594f81499f9c7f61b38964be102e0",
+      "uncompressed_sha256": "99ccba0e46c6ca811b10af5ab0c3d360a189663e27cf064c25cb8e885a632e00",
+      "result": "passed with crypto prebuild and Pyodide preparation"
+    },
+    "uvicorn": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint/uvicorn-0130-final4.log.gz",
+      "sha256": "91e7b4135235e84e6aa2aa5f11b548b8046fbf5ab40a8806310c2dfe3fe02d34",
+      "uncompressed_sha256": "05f91106e4a47ac21fd9984dbc2de2c2e3acf1dc600654dbaacae78c8781aeb2",
+      "result": "live local HTTP and WebSocket log privacy passed"
+    },
+    "uvicorn_test": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint/test-uvicorn-browser-0130.py.gz",
+      "sha256": "a3c2d291cb5ffea15ce24eedd72ac3952d62f293941b0ec678d3e295c6bf3d92",
+      "uncompressed_sha256": "9b3eca4c6aa1e7bdd85bf0367e1283caad08dda007306c96ec11cdc56b7e37ac",
+      "result": "source for live local Uvicorn log privacy check"
+    },
+    "diagnostics_diff": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint/diagnostics-diff-0130.json.gz",
+      "sha256": "1ff0040ef0c1627ba5b00199fa1ee5ddf83a2e33cbefeb12110db73ca1c25cdf",
+      "uncompressed_sha256": "ca8c761cd57d678b7d87104206557366799fd5a21c9c4ca8dd055cb40b50124c",
+      "result": "0 new and 36 removed"
+    },
+    "diagnostics_upstream": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint/check-upstream-0130.machine.gz",
+      "sha256": "7e3228a2de0ae282d004dc6c9d4c8311ab118006647748b6ad959840f5666163",
+      "uncompressed_sha256": "fc8cdfbbe81eac24638a08085fcba4e97f410809be1ef35c47373ab68b506092",
+      "result": "svelte-check exit 1 on upstream"
+    },
+    "diagnostics_merge": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint/check-merge-0130.machine.gz",
+      "sha256": "ffd7c6337c7bd1f3bab9f9873cf5c99176aa73e70cd49f20bd6961e32ab1c3dd",
+      "uncompressed_sha256": "51809b4c6738ea2e58f0206099e1a491a4108259ea21c94bc21ff5fc9a9e2b80",
+      "result": "svelte-check exit 1 on merged candidate"
+    },
+    "diagnostics_comparator": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint/compare-0130.py.gz",
+      "sha256": "98d4378ac6ad748bec0a95af56ec54a3a749dbb9b108210bfe6481d9fd0407c9",
+      "uncompressed_sha256": "5b2c5fc6abeaa9d2365c465f8e812f91920aa12411fc382ec2929b96eb6f773d",
+      "result": "normalized line-agnostic multiset comparator"
+    },
+    "build_downloads": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint/build-fetch-0130-final4.jsonl.gz",
+      "sha256": "02da2af44bfcf8060f5b3342bf6fd783e59b10a1163f42432631c174dc39cd91",
+      "uncompressed_sha256": "4c56adaa6ac1288c19175fb065c7d4df111678c919054fbfd33cb2992943dd63",
+      "result": "15 allowed-host responses and 8 verified-cache reads"
+    },
+    "build_cache": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint/build-cache-0130.json.gz",
+      "sha256": "50b450ebce51f3e1e8e62115ba0e493573b75ca2cd724ff360b25de6760299da",
+      "uncompressed_sha256": "8241ddb8d94011beed2da2c045b3a949d10350e929ad6aad38dcd85f0c6a04f5",
+      "result": "52 wheel digests checked against previous lock"
+    },
+    "build_fetch_recorder": {
+      "path": "docs/reconciliation/evidence/2026-11-25-v0.13.0-checkpoint/build-fetch-audit.mjs.gz",
+      "sha256": "ad4e6845c68d17b057064036092e44c438233e0b3de05ca1552a830ec704f61a",
+      "uncompressed_sha256": "c3582c474690521b4f69868754b7ecf53b194d315108ef54386b1ae9be6992f1",
+      "result": "build fetch URL and SHA-256 recorder"
+    }
+  }
+}

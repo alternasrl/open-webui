@@ -101,6 +101,215 @@ def assert_event(mounted, action, status, object_ref):
     return event
 
 
+@pytest.mark.parametrize('authorized', [True, False])
+def test_terminal_browser_audit_uses_verified_actor_and_hides_ticket(mounted, monkeypatch, authorized):
+    from fastapi.responses import JSONResponse
+    from open_webui.routers import terminals
+
+    async def browser_access(server_id, sid, ticket):
+        if not authorized:
+            raise HTTPException(401, 'Browser session expired')
+        return mounted.user, {'relay': {}, 'capability': 'capability-secret'}
+
+    async def proxy_terminal(*args, **kwargs):
+        return JSONResponse({'ok': True})
+
+    monkeypatch.setattr(terminals, 'browser_access', browser_access)
+    monkeypatch.setattr(terminals, 'proxy_terminal', proxy_terminal)
+    response = asyncio.run(
+        mounted.request('GET', '/api/v1/terminals/server/browser/view/sid/ticket-secret/resource?token=query-secret')
+    )
+    assert response.status_code == (200 if authorized else 401)
+    events = [
+        record.getMessage()
+        for record in mounted.logs.records
+        if record.name == 'open_webui.access' and 'action=TERMINAL_BROWSER_READ |' in record.getMessage()
+    ]
+    assert len(events) == 1
+    event = events[0]
+    assert f'email={"actor@example.com" if authorized else "anonymous"} |' in event
+    assert f'outcome={"success" if authorized else "failure"} |' in event
+    assert 'ticket-secret' not in event and 'query-secret' not in event and 'capability-secret' not in event
+
+
+def test_uvicorn_websocket_logging_never_emits_ticket(monkeypatch):
+    from open_webui.utils import logger as logger_module
+
+    sink = MagicMock()
+    sink.level.return_value.name = 'INFO'
+    monkeypatch.setattr(logger_module, 'logger', sink)
+    record = logging.LogRecord(
+        'uvicorn.error', logging.INFO, __file__, 1,
+        '%s - "WebSocket %s" [accepted]',
+        ('127.0.0.1:1234', '/api/v1/terminals/server/browser/view/sid/ticket-secret/ws?query-secret'),
+        None,
+    )
+    logger_module.InterceptHandler().emit(record)
+    message = sink.opt.return_value.bind.return_value.log.call_args.args[1]
+    assert 'ticket-secret' not in message and 'query-secret' not in message
+
+
+def test_logger_start_does_not_reenable_raw_uvicorn_access(monkeypatch):
+    from open_webui.utils import logger as logger_module
+
+    sink = MagicMock()
+    monkeypatch.setattr(logger_module, 'logger', sink)
+    monkeypatch.setattr(logging, 'basicConfig', lambda **kwargs: None)
+    monkeypatch.setattr(logger_module, 'AUDIT_UVICORN_LOGGER_NAMES', ['uvicorn.access'])
+    access = logging.getLogger('uvicorn.access')
+    old_level, old_handlers = access.level, access.handlers[:]
+    try:
+        logger_module.start_logger()
+        assert access.level >= logging.WARNING
+    finally:
+        access.setLevel(old_level)
+        access.handlers = old_handlers
+
+
+def test_logger_suppresses_uvicorn_access_when_omitted_from_optional_list(monkeypatch):
+    from open_webui.utils import logger as logger_module
+
+    sink = MagicMock()
+    monkeypatch.setattr(logger_module, 'logger', sink)
+    monkeypatch.setattr(logging, 'basicConfig', lambda **kwargs: None)
+    monkeypatch.setattr(logger_module, 'AUDIT_UVICORN_LOGGER_NAMES', [])
+    access = logging.getLogger('uvicorn.access')
+    old_level, old_handlers = access.level, access.handlers[:]
+    original = MagicMock(spec=logging.Handler)
+    try:
+        access.handlers = [original]
+        logger_module.start_logger()
+        assert all(isinstance(handler, logger_module.InterceptHandler) for handler in access.handlers)
+        assert access.handlers
+    finally:
+        access.setLevel(old_level)
+        access.handlers = old_handlers
+
+
+def test_uvicorn_access_handler_drops_raw_url_even_if_level_is_reset(monkeypatch):
+    from open_webui.utils import logger as logger_module
+
+    sink = MagicMock()
+    monkeypatch.setattr(logger_module, 'logger', sink)
+    record = logging.LogRecord(
+        'uvicorn.access', logging.INFO, __file__, 1,
+        '%s - "%s %s HTTP/%s" %d',
+        ('127.0.0.1:1234', 'GET', '/api/v1/terminals/server/browser/view/sid/ticket-secret/resource', '1.1', 200),
+        None,
+    )
+    logger_module.InterceptHandler().emit(record)
+    sink.opt.assert_not_called()
+
+
+@pytest.mark.parametrize('outcome', ['success', 'denied', 'upstream-error', 'configuration-error'])
+def test_terminal_browser_websocket_handshake_audits_verified_identity(mounted, monkeypatch, outcome):
+    from open_webui.routers import terminals
+
+    async def browser_access(server_id, sid, ticket):
+        if outcome == 'denied':
+            raise HTTPException(401, 'Browser session expired')
+        return mounted.user, {'relay': {}, 'capability': 'capability-secret', 'chat': 'chat-target'}
+
+    async def config_get(key, default=None):
+        return [{'id': 'server', 'enabled': True}]
+
+    async def allow(*args):
+        return True
+
+    async def finish(*args):
+        return None
+
+    class Connection:
+        async def __aenter__(self):
+            if outcome == 'upstream-error':
+                raise RuntimeError('upstream-secret')
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        def ws_connect(self, *args, **kwargs):
+            return self
+
+    ws = SimpleNamespace(
+        accept=AsyncMock(), close=AsyncMock(), headers={'X-Request-ID': 'waf|request'}
+    )
+    monkeypatch.setattr(terminals, 'browser_access', browser_access)
+    monkeypatch.setattr(terminals.Config, 'get', config_get)
+    monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
+    monkeypatch.setattr(terminals, 'has_connection_access', allow)
+    monkeypatch.setattr(terminals, 'terminal_context_available', lambda *args: True)
+    monkeypatch.setattr(terminals, 'terminal_context_id', lambda *args: None)
+    monkeypatch.setattr(terminals, 'terminal_context_config', lambda *args: {})
+    monkeypatch.setattr(
+        terminals, 'get_terminal_server_url', lambda *args: None if outcome == 'configuration-error' else 'http://synthetic.invalid'
+    )
+    monkeypatch.setattr(terminals.aiohttp, 'ClientSession', lambda **kwargs: Connection())
+    monkeypatch.setattr(terminals, 'relay_from_browser', finish)
+    monkeypatch.setattr(terminals, 'relay_to_browser', finish)
+    monkeypatch.setattr(terminals, 'watch_access', finish)
+
+    if outcome == 'configuration-error':
+        with pytest.raises(AttributeError):
+            asyncio.run(terminals.browser_ws(ws, 'server', 'sid', 'ticket-secret', 'ws'))
+    else:
+        asyncio.run(terminals.browser_ws(ws, 'server', 'sid', 'ticket-secret', 'ws'))
+    records = [
+        record.getMessage() for record in mounted.logs.records
+        if record.name == 'open_webui.access' and 'action=TERMINAL_BROWSER_WS |' in record.getMessage()
+    ]
+    assert len(records) == 1
+    event = records[0]
+    assert f'outcome={outcome if outcome == "success" else "failure" if outcome == "denied" else "error"} |' in event
+    assert f'email={"anonymous" if outcome == "denied" else "actor@example.com"} |' in event
+    assert 'correlation_id=waf%7Crequest |' in event
+    assert all(secret not in event for secret in ('ticket-secret', 'capability-secret', 'upstream-secret'))
+
+
+@pytest.mark.parametrize('connection_error', [True, False])
+def test_browser_proxy_errors_hide_upstream_capability(mounted, monkeypatch, connection_error):
+    import aiohttp
+    from open_webui.routers import terminals
+
+    class Client:
+        async def request(self, **kwargs):
+            error = 'http://upstream/browser/view/sid/capability-secret/path'
+            raise aiohttp.ClientConnectionError(error) if connection_error else ValueError(error)
+
+        async def close(self):
+            pass
+
+    async def config_get(key, default=None):
+        return [{'id': 'server', 'url': 'http://synthetic.invalid', 'enabled': True}]
+
+    async def groups(*args, **kwargs):
+        return []
+
+    async def allow(*args):
+        return True
+
+    async def receive():
+        return {'type': 'http.request', 'body': b'', 'more_body': False}
+
+    request = Request({
+        'type': 'http', 'method': 'GET', 'path': '/synthetic',
+        'query_string': b'', 'headers': [], 'scheme': 'http',
+        'server': ('testserver', 80), 'client': ('127.0.0.1', 1234),
+        'state': {'browser_auth': {}}, 'path_params': {},
+    }, receive=receive)
+    log = MagicMock()
+    monkeypatch.setattr(terminals, 'log', log)
+    monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
+    monkeypatch.setattr(terminals.Config, 'get', config_get)
+    monkeypatch.setattr(terminals.Groups, 'get_groups_by_member_id', groups)
+    monkeypatch.setattr(terminals, 'has_connection_access', allow)
+    monkeypatch.setattr(terminals.aiohttp, 'ClientSession', lambda **kwargs: Client())
+    response = asyncio.run(terminals.proxy_terminal('server', 'browser/view/sid/capability-secret/path', request, mounted.user))
+    assert response.status_code == 502
+    assert b'capability-secret' not in response.body
+    assert 'capability-secret' not in repr(log.mock_calls)
+
+
 def app_payload():
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -622,6 +831,15 @@ def test_mounted_trusted_oidc_state_is_still_bounded_and_allowlisted(mounted, mo
         ('POST', '/api/v1/notes/note-target/pages/update'),
         ('POST', '/api/v1/users/target-user/api_key/rotate'),
         ('DELETE', '/api/v1/users/target-user/api_key'),
+        ('POST', '/api/tasks/chat/chat-target/resume'),
+        ('GET', '/api/v1/automations/auto-target/runs/run-target'),
+        ('GET', '/api/v1/comments/'),
+        ('POST', '/api/v1/comments/'),
+        ('PATCH', '/api/v1/comments/comment-target'),
+        ('POST', '/api/v1/comments/comment-target/replies'),
+        ('GET', '/api/v1/notifications/inbox'),
+        ('POST', '/api/v1/knowledge/kb-target/files/validate'),
+        ('POST', '/api/v1/terminals/server/browser/view/sid/ticket-secret/resource'),
     ],
 )
 def test_upstream_audit_protects_both_payloads_but_retains_event(monkeypatch, level, status, method, path):

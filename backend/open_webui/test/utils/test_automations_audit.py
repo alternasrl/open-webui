@@ -215,7 +215,61 @@ def test_scheduled_automation_exception_audit_uses_stable_error_code(monkeypatch
         assert 'error_code=execution_exception' in meta
         assert 'Secret automation name' not in meta
         assert 'sk-live-123' not in meta
-        assert [call[1][1] for call in calls if call[0] == 'record_run'] == ['error']
+        assert [call[1][2] for call in calls if call[0] == 'record_run'] == ['error']
+
+    asyncio.run(scenario())
+
+
+def test_scheduled_failure_is_audited_when_run_persistence_fails(monkeypatch):
+    async def scenario():
+        from open_webui.middleware import access_log
+
+        calls = []
+
+        async def missing_user(user_id):
+            return None
+
+        async def failing_insert(*args, **kwargs):
+            raise RuntimeError('inbox persistence failed')
+
+        monkeypatch.setattr(automations_module.Users, 'get_user_by_id', missing_user)
+        monkeypatch.setattr(automations_module.AutomationRuns, 'insert', failing_insert)
+        monkeypatch.setattr(access_log, 'log_scheduled_activity', lambda *args, **kwargs: calls.append((args, kwargs)))
+
+        automation = SimpleNamespace(id='failed-automation', user_id='missing')
+        with pytest.raises(RuntimeError, match='inbox persistence failed'):
+            await automations_module.execute_automation(SimpleNamespace(), automation, trigger='scheduler')
+
+        assert len(calls) == 1
+        assert calls[0][0][:6] == (
+            'TASK_AUTOMATION_SCHEDULED_ERROR', 'unknown', 'unknown', 'failed-automation', 'automation', 500
+        )
+        assert 'error_code=execution_exception' in calls[0][1]['meta']
+
+    asyncio.run(scenario())
+
+
+def test_scheduled_cancellation_survives_run_persistence_failure(monkeypatch, caplog):
+    async def scenario():
+        from open_webui.middleware import access_log
+
+        calls = []
+
+        async def cancelled_user_lookup(user_id):
+            raise asyncio.CancelledError()
+
+        async def failing_insert(*args, **kwargs):
+            raise RuntimeError('inbox persistence failed')
+
+        monkeypatch.setattr(automations_module.Users, 'get_user_by_id', cancelled_user_lookup)
+        monkeypatch.setattr(automations_module.AutomationRuns, 'insert', failing_insert)
+        monkeypatch.setattr(access_log, 'log_scheduled_activity', lambda *args, **kwargs: calls.append((args, kwargs)))
+
+        automation = SimpleNamespace(id='cancelled-automation', user_id='owner')
+        with pytest.raises(asyncio.CancelledError):
+            await automations_module.execute_automation(SimpleNamespace(), automation, trigger='scheduler')
+        assert not calls
+        assert 'Failed to record cancelled automation' in caplog.text
 
     asyncio.run(scenario())
 
@@ -288,7 +342,7 @@ def test_owner_auth_and_trigger_control_execution_outcome(monkeypatch, trigger, 
             else []
         )
         if not allowed:
-            assert [c[1][1] for c in calls if c[0] == 'record'] == ['error']
+            assert [c[1][2] for c in calls if c[0] == 'record'] == ['error']
             assert not any(
                 c[1][1] == automations_module.EVENTS.AUTOMATION_RUN_COMPLETED for c in calls if c[0] == 'event'
             )

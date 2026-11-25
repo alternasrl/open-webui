@@ -96,7 +96,7 @@ def test_single_head_and_published_parents_unchanged():
         if revision in published:
             assert published[revision] == parents, f'divergent published parent: {revision}'
         published[revision] = parents
-    for sha in (UPSTREAM_V0124, FORK_PUBLISHED):
+    for sha in (UPSTREAM_V0124, FORK_PUBLISHED, 'c38885a1a737da4968f157092f304f3b5481d0bf'):
         for revision, parents in _published_graph(sha).items():
             assert published.setdefault(revision, parents) == parents, f'divergent published parent: {revision}'
     graph = {}
@@ -128,9 +128,9 @@ def test_single_head_and_published_parents_unchanged():
     heads = set(graph) - parents
     assert len(heads) == 1, f'expected one head, got {sorted(heads)}'
     head = heads.pop()
-    # The only unpublished revision is the v0.12.4 merge (see test_migration_v0124_reconciliation).
-    assert set(graph) - set(published) == {head}
-    assert graph[head] == (UPSTREAM_V0124_HEAD, FORK_PUBLISHED_HEAD)
+    assert set(graph) - set(published) == {'3a9d5e7c1b42', head}
+    assert graph['3a9d5e7c1b42'] == (UPSTREAM_V0124_HEAD, FORK_PUBLISHED_HEAD)
+    assert graph[head] == ('3a9d5e7c1b42', 'e42c8f710a36')
     assert graph[FORK_PUBLISHED_HEAD] == (FORK_HEAD, UPSTREAM_HEAD)
     assert _scripts().get_heads() == [head]
     merge = _scripts().get_revision(head).module

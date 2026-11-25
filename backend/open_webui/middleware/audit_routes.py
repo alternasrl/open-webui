@@ -1,4 +1,4 @@
-"""Reviewed mounted HTTP route catalog for v0.12.5 (including conditional SCIM).
+"""Reviewed mounted HTTP route catalog for v0.13.0 (including conditional SCIM).
 
 Each row is METHOD TEMPLATE ACTION ACTOR SEVERITY. NIS2 access events record only
 sanitized identifiers, actor, correlation, status/outcome and timing, never
@@ -38,6 +38,33 @@ TECHNICAL_EXCEPTIONS.update(
 )
 
 _CATALOG = """\
+POST /api/tasks/chat/{chat_id:path}/resume CHAT_TASK_RESUME authenticated security
+GET /api/v1/automations/{id}/runs/{run_id} AUTOMATION_RUN_READ authenticated access
+GET /api/v1/comments/ COMMENT_LIST_READ authenticated access
+POST /api/v1/comments/ COMMENT_CREATE authenticated security
+GET /api/v1/comments/context COMMENT_CONTEXT_READ authenticated access
+GET /api/v1/comments/mentions COMMENT_MENTIONS_READ authenticated access
+DELETE /api/v1/comments/{id} COMMENT_DELETE authenticated security
+GET /api/v1/comments/{id} COMMENT_READ authenticated access
+PATCH /api/v1/comments/{id} COMMENT_UPDATE authenticated security
+DELETE /api/v1/comments/{id}/reactions COMMENT_REACTION_REMOVE authenticated security
+PUT /api/v1/comments/{id}/reactions COMMENT_REACTION_ADD authenticated security
+GET /api/v1/comments/{id}/replies COMMENT_REPLIES_READ authenticated access
+POST /api/v1/comments/{id}/replies COMMENT_REPLY_CREATE authenticated security
+POST /api/v1/knowledge/{id}/files/validate KNOWLEDGE_FILES_VALIDATE authenticated security
+GET /api/v1/notifications/inbox NOTIFICATION_INBOX_READ authenticated access
+GET /api/v1/notifications/inbox/count NOTIFICATION_INBOX_COUNT authenticated access
+POST /api/v1/notifications/inbox/open NOTIFICATION_INBOX_OPEN authenticated security
+PATCH /api/v1/notifications/inbox/{id} NOTIFICATION_INBOX_UPDATE authenticated security
+DELETE /api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path} TERMINAL_BROWSER_DELETE protocol security
+GET /api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path} TERMINAL_BROWSER_READ protocol access
+HEAD /api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path} TERMINAL_BROWSER_READ protocol access
+OPTIONS /api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path} TERMINAL_BROWSER_OPTIONS protocol access
+PATCH /api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path} TERMINAL_BROWSER_WRITE protocol security
+POST /api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path} TERMINAL_BROWSER_WRITE protocol security
+PUT /api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path} TERMINAL_BROWSER_WRITE protocol security
+POST /api/v1/tools/id/{id}/mcp/app/rpc TOOL_MCP_APP_RPC authenticated security
+POST /api/v1/tools/id/{id}/toggle TOOL_TOGGLE authenticated security
 GET /api/changelog SYSTEM_CHANGELOG_READ public access
 POST /api/chat/actions/{action_id} CHAT_ACTION authenticated security
 POST /api/chat/completed CHAT_COMPLETED authenticated security
