@@ -339,3 +339,7 @@ customizations, audit privacy, and the final automation persistence/cancellation
 The conflict resolver used non-`rtk` commands and abbreviated part of its command log;
 this is a recorded command-convention/evidence deviation, with no reported network or
 main-checkout access. No v0.13.4 work, publication or deployment is authorized by this gate.
+
+On 2026-11-26, the coordinator relayed explicit user go-ahead for v0.13.4 following merge
+`f6d77b3b6c24a814e419bfe9d9f2ced0aa937a13`. This does not authorize v0.13.5, publication,
+or deployment.
