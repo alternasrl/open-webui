@@ -32,6 +32,8 @@ from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.responses import Response, StreamingResponse
+from starlette.routing import Match, Mount
+from starlette._utils import get_route_path
 from starlette_compress import CompressMiddleware
 from starsessions import (
     SessionAutoloadMiddleware,
@@ -184,6 +186,7 @@ from open_webui.routers import (
     tools,
     users,
     utils,
+    videos,
 )
 from open_webui.routers.retrieval import (
     get_ef,
@@ -199,7 +202,6 @@ from open_webui.socket.main import (
     periodic_session_pool_cleanup,
     periodic_socket_authentication,
     periodic_usage_pool_cleanup,
-    redis_event_listener,
     sio,
 )
 from open_webui.socket.main import (
@@ -250,6 +252,7 @@ from open_webui.utils.chat_variables import (
 )
 from open_webui.utils.embeddings import generate_embeddings
 from open_webui.utils.headers import get_headers_and_cookies
+from open_webui.utils.images.connections import migrate_legacy_image_config
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.json_response import apply_orjson_http_json
 from open_webui.utils.logger import start_logger
@@ -268,6 +271,7 @@ from open_webui.utils.models import (
     get_all_models,
     get_filtered_models,
 )
+from open_webui.routers.openai import get_tether_model, get_tether_models
 from open_webui.utils.payload import apply_model_controls
 from open_webui.utils.oauth import (
     OAuthClientInformationFull,
@@ -341,6 +345,31 @@ class CORSStaticFiles(StaticFiles):
         return response
 
 
+class SPAStaticMount(Mount):
+    def matches(self, scope):
+        match, child_scope = super().matches(scope)
+        if match != Match.FULL or scope['type'] != 'http':
+            return match, child_scope
+        path = get_route_path(scope)
+        if not path.startswith('/api/') or path == '/':
+            return match, child_scope
+
+        alternate_scope = dict(scope)
+        alternate_scope['path'] = scope['path'][:-1] if path.endswith('/') else scope['path'] + '/'
+        routes = scope['app'].router.routes
+        for route in routes:
+            if route is self:
+                break
+            if route.matches(scope)[0] != Match.NONE:
+                return match, child_scope
+        for route in routes:
+            if route is self:
+                break
+            if route.matches(alternate_scope)[0] == Match.FULL:
+                return Match.NONE, {}
+        return match, child_scope
+
+
 if LOG_FORMAT != 'json':
     banner = rf"""
  ██████╗ ██████╗ ███████╗███╗   ██╗    ██╗    ██╗███████╗██████╗ ██╗   ██╗██╗
@@ -367,8 +396,6 @@ https://github.com/open-webui/open-webui
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Store reference to main event loop for sync->async calls (e.g., embedding generation)
-    # This allows sync functions to schedule work on the main loop without blocking health checks
     app.state.main_loop = asyncio.get_running_loop()
 
     if THREAD_POOL_SIZE and THREAD_POOL_SIZE > 0:
@@ -395,6 +422,7 @@ async def lifespan(app: FastAPI):
     await validate_mfa_configuration()
     await initialize_runtime_config(app)
     await migrate_legacy_webhook_config()
+    await migrate_legacy_image_config()
     request = Request(
         {
             'type': 'http',
@@ -437,7 +465,6 @@ async def lifespan(app: FastAPI):
             app.state.redis_task_heartbeat = asyncio.create_task(redis_task_heartbeat(app))
 
     if WEBSOCKET_MANAGER == 'redis':
-        app.state.redis_event_listener = asyncio.create_task(redis_event_listener())
         # socket.io only starts listening on its first connect; event call answers need it earlier
         sio.manager_initialized = True
         sio.manager.initialize()
@@ -463,7 +490,7 @@ async def lifespan(app: FastAPI):
                         'path': '/internal',
                         'query_string': b'',
                         'headers': Headers({}).raw,
-                        'client': ('127.0.0.1', 12345),
+                        'client': ('', 12345),
                         'server': ('127.0.0.1', 80),
                         'scheme': 'http',
                         'app': app,
@@ -534,9 +561,6 @@ async def lifespan(app: FastAPI):
 
     if hasattr(app.state, 'redis_task_heartbeat'):
         app.state.redis_task_heartbeat.cancel()
-
-    if hasattr(app.state, 'redis_event_listener'):
-        app.state.redis_event_listener.cancel()
 
     app.state.periodic_socket_authentication.cancel()
     app.state.periodic_usage_pool_cleanup.cancel()
@@ -629,6 +653,7 @@ app.state.SCIM_TOKEN = SCIM_TOKEN
 # Models
 
 app.state.BASE_MODELS = []
+app.state.BASE_MODELS_SNAPSHOT = None
 
 # WebUI
 
@@ -825,12 +850,17 @@ app.include_router(openai.router, prefix='/openai', tags=['openai'])
 app.include_router(pipelines.router, prefix='/api/v1/pipelines', tags=['pipelines'])
 app.include_router(tasks.router, prefix='/api/v1/tasks', tags=['tasks'])
 app.include_router(images.router, prefix='/api/v1/images', tags=['images'])
+app.include_router(videos.router, prefix='/api/v1/videos', tags=['videos'])
 
 app.include_router(audio.router, prefix='/api/v1/audio', tags=['audio'])
 app.include_router(retrieval.router, prefix='/api/v1/retrieval', tags=['retrieval'])
 
 app.include_router(configs.router, prefix='/api/v1/configs', tags=['configs'])
 
+from open_webui.env import UVICORN_WORKERS, REDIS_URL
+from open_webui.routers import tether
+
+app.include_router(tether.router, prefix='/api/v1/tether', tags=['tether'])
 app.include_router(auths.router, prefix='/api/v1/auths', tags=['auths'])
 app.include_router(mfa.router, prefix='/api/v1/auths/mfa', tags=['auths'])
 app.include_router(users.router, prefix='/api/v1/users', tags=['users'])
@@ -874,7 +904,14 @@ if ENABLE_SCIM:
 
 @app.get('/api/models')
 @app.get('/api/v1/models')  # Experimental: Compatibility with OpenAI API
-async def get_models(request: Request, refresh: bool = False, user=Depends(get_verified_user)):
+async def get_models(
+    request: Request,
+    refresh: bool = False,
+    terminal_id: str | None = None,
+    chat_id: str | None = None,
+    cwd: str | None = None,
+    user=Depends(get_verified_user),
+):
     all_models = await get_all_models(request, refresh=refresh, user=user)
 
     # Keep filter pipelines off the model menu; they work backstage.
@@ -889,6 +926,12 @@ async def get_models(request: Request, refresh: bool = False, user=Depends(get_v
     # Access-filter first so the per-model payload work below only runs for
     # models the caller can actually see.
     models = await get_filtered_models(models, user)
+
+    # The user's own connections, reached through their Tether. Shared models win on id clashes.
+    if refresh:
+        await get_tether_models.cache.clear()
+    known = {model['id'] for model in models}
+    models.extend(model for model in (await get_tether_models(user)).values() if model['id'] not in known)
 
     for model in models:
         info = model.get('info') if isinstance(model.get('info'), dict) else {}
@@ -918,6 +961,15 @@ async def get_models(request: Request, refresh: bool = False, user=Depends(get_v
         log.debug(
             f'/api/models returned filtered models accessible to the user: {JSONCodec.dumps([model.get("id") for model in models])}'
         )
+    if terminal_id:
+        from open_webui.utils.agents.discovery import get_models as get_agent_models
+
+        try:
+            models.extend(
+                await get_agent_models(request, user, {'terminal_id': terminal_id, 'chat_id': chat_id}, cwd=cwd)
+            )
+        except Exception as exc:
+            log.debug('Agent discovery unavailable: %s', type(exc).__name__)
     return {'data': models}
 
 
@@ -1072,17 +1124,6 @@ async def embeddings(request: Request, form_data: dict, user=Depends(get_verifie
     return await generate_embeddings(request, form_data, user)
 
 
-async def _set_direct_model(request: Request, model_item: dict, user) -> None:
-    model_meta = (model_item.get('info') or {}).get('meta') or {}
-    knowledge_items = model_meta.get('knowledge')
-    if knowledge_items:
-        from open_webui.utils.access_control.files import get_accessible_folder_files
-
-        model_meta['knowledge'] = await get_accessible_folder_files(knowledge_items, user)
-    request.state.direct = True
-    request.state.model = model_item
-
-
 @app.post('/api/chat/completions')
 @app.post('/api/v1/chat/completions')  # Experimental: Compatibility with OpenAI API
 async def chat_completion(
@@ -1095,19 +1136,53 @@ async def chat_completion(
 
     model_id = form_data.get('model', None)
     request.state.model_id = model_id
-    model_item = form_data.pop('model_item', {})
     tasks = form_data.pop('background_tasks', None)
+
+    from open_webui.utils.terminals import get_folder_terminal_defaults, initialize_terminal_directory
+
+    folder_defaults = {}
+    requested_directory = form_data.pop('terminal_cwd', None)
+    if 'parent_id' in form_data and form_data['parent_id'] is None and not form_data.get('chat_id'):
+        folder_defaults = await get_folder_terminal_defaults(user, form_data.get('folder_id'))
+        if 'terminal_id' not in form_data and folder_defaults.get('terminal_id'):
+            form_data['terminal_id'] = folder_defaults['terminal_id']
+        if requested_directory is None and form_data.get('terminal_id') == folder_defaults.get('terminal_id'):
+            requested_directory = folder_defaults.get('working_directory')
+    else:
+        requested_directory = None
+
+    agent_model = None
+    if isinstance(model_id, str) and model_id.startswith('agent:'):
+        from open_webui.utils.agents.discovery import get_models as get_agent_models
+
+        parts = model_id.split(':', 3)
+        if len(parts) != 4:
+            raise HTTPException(400, 'Invalid agent model')
+        candidates = await get_agent_models(
+            request,
+            user,
+            form_data,
+            provider=parts[2],
+            cwd=requested_directory,
+        )
+        agent_model = next((item for item in candidates if item['id'] == model_id), None)
+        if agent_model is None:
+            raise HTTPException(400, 'Agent model is unavailable in the selected terminal')
 
     metadata = {}
     try:
         model_info = None
         fallback_model = None
         missing_base_model = False
-        if not model_item.get('direct', False):
-            if model_id not in request.app.state.MODELS:
+        tether_model = None
+        if agent_model is None and model_id not in request.app.state.MODELS:
+            # The user's own connection, reached through their Tether.
+            tether_model = await get_tether_model(request, user, model_id)
+            if tether_model is None:
                 raise Exception('Model not found')
 
-            model = request.app.state.MODELS[model_id]
+        model = agent_model or tether_model or request.app.state.MODELS[model_id]
+        if tether_model is None:
             model_info = await Models.get_model_by_id(model_id)
             missing_base_model = bool(
                 model_info and model_info.base_model_id and model_info.base_model_id not in request.app.state.MODELS
@@ -1126,7 +1201,11 @@ async def chat_completion(
                     fallback_model = request.app.state.MODELS.get(fallback_model_id)
 
             # Check if user has access to the model
-            if not BYPASS_MODEL_ACCESS_CONTROL and (user.role != 'admin' or not BYPASS_ADMIN_ACCESS_CONTROL):
+            if (
+                agent_model is None
+                and not BYPASS_MODEL_ACCESS_CONTROL
+                and (user.role != 'admin' or not BYPASS_ADMIN_ACCESS_CONTROL)
+            ):
                 try:
                     access_model_info = (
                         model_info.model_copy(update={'base_model_id': None})
@@ -1138,9 +1217,6 @@ async def chat_completion(
                         await check_model_access(user, fallback_model)
                 except Exception as e:
                     raise e
-        else:
-            model = model_item
-            await _set_direct_model(request, model, user)
 
         # Read before the fallback below can rebind model to a different one.
         model_capabilities = ((model.get('info') or {}).get('meta') or {}).get('capabilities') or {}
@@ -1215,6 +1291,9 @@ async def chat_completion(
             message_ids = [{'model_id': model_id, 'message_id': form_data.pop('id', None)}]
 
         user_message = form_data.pop('user_message', None) or form_data.pop('parent_message', None)
+        if any(str(entry.get('model_id', '')).startswith('agent:') for entry in message_ids):
+            if agent_model is None or len(message_ids) != 1 or message_ids[0]['model_id'] != model_id:
+                raise HTTPException(400, 'Use one agent at a time in a conversation')
         chat_id = form_data.pop('chat_id', None) or ''
         chat_variables = form_data.pop('chat_variables', None)
         existing_chat = await Chats.get_chat_by_id(chat_id) if is_saved_chat_id(chat_id) else None
@@ -1225,41 +1304,22 @@ async def chat_completion(
 
         chat_variables = normalize_chat_variables(chat_variables)
 
-        # Drop tool_servers if caller lacks features.direct_tool_servers —
-        # mirrors the storage-side strip in user/settings/update.
-        tool_servers = form_data.pop('tool_servers', None)
-        if (
-            tool_servers
-            and user.role != 'admin'
-            and not await has_permission(
-                user.id,
-                'features.direct_tool_servers',
-                await Config.get('user.permissions'),
-            )
-        ):
-            tool_servers = None
-        if tool_servers and not await Config.get('direct.integrations.enable', False):
-            tool_servers = None
-
         automation_id = form_data.pop('automation_id', None)
-        tool_approval_mode = (
-            'full'
-            if automation_id or chat_id.startswith('channel:')
-            else (
-                form_data.get('params', {}).get('tool_approval_mode')
-                if await Config.get('chat.tool_permissions.enable', False)
-                else 'full'
-            )
-            or 'full'
-        )
+        from open_webui.utils.tool_permissions import resolve_tool_approval_mode
 
+        tool_approval_mode = await resolve_tool_approval_mode(
+            form_data.get('params', {}).get('tool_approval_mode'),
+            is_channel_chat=chat_id.startswith('channel:'),
+        )
         approval_resume = getattr(request.state, 'tool_approval_resume', None)
         metadata = {
+            'model_id': model_id,
             'tool_approval_resume': approval_resume[2]
             if approval_resume and approval_resume[:2] == (chat_id, form_data.get('assistant_message_id'))
             else None,
             'user_id': user.id,
             'user_agent': request.headers.get('user-agent', '') or '',
+            'client_ip': request.client.host if request.client else '',
             'internal': getattr(request.state, 'internal', False) is True,
             'chat_id': chat_id,
             'user_message': user_message,
@@ -1271,7 +1331,6 @@ async def chat_completion(
             'folder_id': form_data.pop('folder_id', None),
             'filter_ids': form_data.pop('filter_ids', []),
             'tool_ids': form_data.get('tool_ids', None),
-            'tool_servers': tool_servers,
             'files': form_data.get('files', None),
             'features': form_data.get('features', {}),
             'variables': form_data.get('variables', {}),
@@ -1282,11 +1341,13 @@ async def chat_completion(
                 'messages': copy.deepcopy(
                     [message for message in form_data.get('messages', []) if message.get('role') == 'system']
                 ),
-                'params': {'system': request_params['system']} if 'system' in request_params else {},
+                'params': {
+                    **({'system': request_params['system']} if 'system' in request_params else {}),
+                    'tool_approval_mode': tool_approval_mode,
+                },
                 'chat_variables': copy.deepcopy(chat_variables),
             },
             'model': model,
-            'direct': model_item.get('direct', False),
             'params': {
                 'stream_delta_chunk_size': stream_delta_chunk_size,
                 'reasoning_tags': reasoning_tags,
@@ -1319,6 +1380,8 @@ async def chat_completion(
         initial_title_generation = None
         if is_new_chat and tasks and TASKS.TITLE_GENERATION in tasks:
             initial_title_generation = tasks.pop(TASKS.TITLE_GENERATION)
+        elif is_new_chat and agent_model:
+            initial_title_generation = False  # Still give agent chats a first-message title.
 
         if metadata.get('chat_id') and user:
             chat_id = metadata['chat_id']
@@ -1417,6 +1480,9 @@ async def chat_completion(
                                 'id': chat_id,
                                 'title': 'New Chat',
                                 'models': [entry['model_id'] for entry in message_ids],
+                                'terminal_id': (model.get('agent') or {}).get('terminal_id')
+                                or form_data.get('terminal_id'),
+                                'working_directory': requested_directory or '',
                                 'history': {
                                     'currentId': all_assistant_ids[0] if all_assistant_ids else user_message_id,
                                     'messages': history_messages,
@@ -1510,12 +1576,20 @@ async def chat_completion(
 
                         asyncio.create_task(run_initial_title_generation())
                 else:
-                    chat = await Chats.get_accessible_chat_by_id(chat_id, user, permission='write')
+                    chat = await Chats.get_accessible_chat_by_id(chat_id, user, permission='write', chat=existing_chat)
                     if not chat:
                         raise HTTPException(status_code=404, detail=ERROR_MESSAGES.NOT_FOUND)
 
                     user_message = metadata.get('user_message') or {}
                     assistant_message_id = metadata.get('assistant_message_id')
+                    if parent_id and not (
+                        assistant_message_id or metadata.get('regeneration_message_id') or metadata['internal']
+                    ):
+                        from open_webui.utils.subagents import queue_user_message
+
+                        # A reply in this chat is still running: it takes this message at its next step.
+                        if await queue_user_message(request, chat_id, user, user_message, parent_id):
+                            return {'status': True, 'queued': True, 'chat_id': chat_id}
                     if assistant_message_id:
                         message = await Chats.get_message_by_id_and_message_id(chat_id, assistant_message_id)
                         if not message or (message.get('user_id') or chat.user_id) != user.id:
@@ -1563,8 +1637,11 @@ async def chat_completion(
                         chat_fields = {'models': selected_chat_models}
                         if metadata.get('files') is not None:
                             chat_fields['files'] = metadata['files']
-                        await Chats.update_chat_by_id(chat_id, chat_fields, touch=False)
-                        await Chats.update_chat_variables_by_id(chat_id, chat_variables)
+                        # Rewriting the stored chat is slow on long chats; skip it when nothing changed.
+                        if any((chat.chat or {}).get(key) != value for key, value in chat_fields.items()):
+                            await Chats.update_chat_by_id(chat_id, chat_fields, touch=False)
+                        if chat_variables != chat.variables:
+                            await Chats.update_chat_variables_by_id(chat_id, chat_variables)
                     else:
                         tasks = {
                             key: value
@@ -1608,19 +1685,36 @@ async def chat_completion(
                             response_meta.pop('response_ended_at', None)
                             message['meta'] = response_meta
                             message['done'] = False
-                if not metadata.get('direct'):
-                    target = (
-                        model_info
-                        if form_data['model'] == model_id
-                        else await Models.get_model_by_id(form_data['model'])
-                    )
-                    controls = target.params.model_dump().get('model_controls', {}) if target else {}
-                    form_data['params'] = apply_model_controls(
-                        copy.deepcopy(form_data.get('params') or {}),
-                        controls,
-                        model_controls.get(form_data['model'], {}),
-                    )
+                target = (
+                    model_info if form_data['model'] == model_id else await Models.get_model_by_id(form_data['model'])
+                )
+                controls = target.params.model_dump().get('model_controls', {}) if target else {}
+                if model.get('agent'):
+                    controls = model.get('info', {}).get('params', {}).get('model_controls', {})
+                form_data['params'] = apply_model_controls(
+                    copy.deepcopy(form_data.get('params') or {}),
+                    controls,
+                    model_controls.get(form_data['model'], {}),
+                )
                 ctx = None
+                if is_new_chat:
+                    await initialize_terminal_directory(
+                        request, user, metadata, form_data.get('terminal_id'), requested_directory
+                    )
+                if model.get('agent'):
+                    from open_webui.utils.agents.runner import run as run_agent
+
+                    response = await run_agent(request, form_data, user, metadata, model)
+                    if tasks and TASKS.TITLE_GENERATION in tasks:
+                        title_tasks = {TASKS.TITLE_GENERATION: tasks[TASKS.TITLE_GENERATION]}
+                        ctx = await build_chat_response_context(
+                            request, form_data, user, model, metadata, title_tasks, []
+                        )
+                        try:
+                            await background_tasks_handler(ctx)
+                        except Exception:
+                            log.exception('Error generating agent chat title')
+                    return response
                 # Saved chats load the message after approved tool calls run, so their results are kept
                 if metadata.get('assistant_message_id') and not is_saved_chat_id(metadata.get('chat_id')):
                     ctx = await build_chat_response_context(request, form_data, user, model, metadata, tasks, [])
@@ -1754,23 +1848,10 @@ async def chat_completion(
                     and getattr(request.state, 'internal', False) is not True
                     and not await has_active_tasks(request.app.state.redis, chat_id)
                 ):
-                    from open_webui.utils.subagents import process_pending_internal_messages
+                    from open_webui.utils.subagents import get_pending_run, process_pending_internal_messages
 
                     await process_pending_internal_messages(
-                        request,
-                        chat_id,
-                        user.id,
-                        {
-                            'model_id': metadata.get('model_id') or form_data.get('model'),
-                            'session_id': metadata.get('session_id'),
-                            'tool_ids': metadata.get('tool_ids') or [],
-                            'skill_ids': metadata.get('skill_ids') or [],
-                            'chat_context': metadata.get('chat_context'),
-                            'filter_ids': metadata.get('filter_ids') or [],
-                            'terminal_id': metadata.get('terminal_id'),
-                            'features': metadata.get('features') or {},
-                            'variables': metadata.get('variables') or {},
-                        },
+                        request, chat_id, user.id, get_pending_run(metadata, form_data.get('model'))
                     )
             except Exception:
                 log.exception('Failed to process pending internal messages for chat %s', metadata.get('chat_id'))
@@ -1794,6 +1875,7 @@ async def chat_completion(
             # Per-model metadata: own message_id + model
             per_model_metadata = {
                 **metadata,
+                'model_id': entry['model_id'],
                 'chat_context': copy.deepcopy(metadata['chat_context']),
                 'message_id': assistant_message_id,
                 'task_id': str(uuid4()),
@@ -1801,7 +1883,14 @@ async def chat_completion(
 
             if is_saved_chat_id(chat_id):
                 await Chats.upsert_message_to_chat_by_id_and_message_id(
-                    chat_id, assistant_message_id, {'meta': {'task_id': per_model_metadata['task_id']}}, touch=False
+                    chat_id,
+                    assistant_message_id,
+                    {
+                        'meta': {'task_id': per_model_metadata['task_id']},
+                        # Agent models disappear with their terminal.
+                        **({'modelName': agent_model['name']} if agent_model else {}),
+                    },
+                    touch=False,
                 )
 
             # Per-model form_data: own model
@@ -2098,11 +2187,6 @@ async def chat_completed(request: Request, form_data: dict, user=Depends(get_ver
     await verify_chat_ownership(form_data.get('chat_id'), user)
 
     try:
-        model_item = form_data.pop('model_item', {})
-
-        if model_item.get('direct', False):
-            await _set_direct_model(request, model_item, user)
-
         return await chat_completed_handler(request, form_data, user)
     except Exception as e:
         raise HTTPException(
@@ -2116,11 +2200,6 @@ async def chat_action(request: Request, action_id: str, form_data: dict, user=De
     await verify_chat_ownership(form_data.get('chat_id'), user)
 
     try:
-        model_item = form_data.pop('model_item', {})
-
-        if model_item.get('direct', False):
-            await _set_direct_model(request, model_item, user)
-
         return await chat_action_handler(request, action_id, form_data, user)
     except Exception as e:
         raise HTTPException(
@@ -2278,8 +2357,14 @@ async def get_app_config(request: Request):
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail='Invalid token',
             )
-        if data is not None and 'id' in data and await is_valid_token(data, request.app.state.redis):
-            user = await Users.get_user_by_id(data['id'])
+        if data is not None and 'id' in data:
+            try:
+                if await is_valid_token(data, request.app.state.redis):
+                    user = await Users.get_user_by_id(data['id'])
+            except HTTPException as e:
+                # A deleted or deactivated account gets the public config
+                if e.status_code != status.HTTP_401_UNAUTHORIZED:
+                    raise
 
     group_defaults = None
     if user is not None and user.role in ('admin', 'user'):
@@ -2313,8 +2398,6 @@ async def get_app_config(request: Request):
         'ui.enable_login_form',
         'auth.enable_api_keys',
         'ui.enable_password_change_form',
-        'direct.enable',
-        'direct.integrations.enable',
         'terminal_server.connections',
         'folders.enable',
         'folders.max_file_count',
@@ -2328,12 +2411,14 @@ async def get_app_config(request: Request):
         'notifications.enable',
         'chat.context_compaction.enable',
         'chat.tool_permissions.enable',
+        'chat.tool_permissions.auto.enable',
         'web.search.enable',
         'web.search.confirmation.enable',
         'web.search.confirmation.content',
         'code_execution.enable',
         'code_interpreter.enable',
         'image_generation.enable',
+        'video_generation.enable',
         'task.autocomplete.enable',
         'task.title.enable',
         'task.follow_up.enable',
@@ -2364,6 +2449,9 @@ async def get_app_config(request: Request):
         'audio.stt.engine',
         'rag.file.max_size',
         'rag.file.max_count',
+        'rag.full_context',
+        'rag.bypass_embedding_and_retrieval',
+        'rag.full_context_char_threshold',
         'file.image_compression_width',
         'file.image_compression_height',
         'user.permissions',
@@ -2391,6 +2479,8 @@ async def get_app_config(request: Request):
         },
         'features': {
             'slim': USE_SLIM,
+            'auth_sessions': True,
+            'tether': ENABLE_WEBSOCKET_SUPPORT and (UVICORN_WORKERS == 1 or bool(REDIS_URL)),
             # Public: required by login/signup page pre-auth
             'auth': WEBUI_AUTH,
             'auth_trusted_header': bool(WEBUI_AUTH_TRUSTED_EMAIL_HEADER),
@@ -2413,9 +2503,6 @@ async def get_app_config(request: Request):
                     'enable_pyodide_file_persistence': ENABLE_PYODIDE_FILE_PERSISTENCE,
                     'enable_public_active_users_count': ENABLE_PUBLIC_ACTIVE_USERS_COUNT,
                     'enable_easter_eggs': ENABLE_EASTER_EGGS,
-                    'enable_direct_connections': config.get('direct.enable'),
-                    'enable_direct_integrations': ENABLE_TOOL_SERVERS
-                    and config.get('direct.integrations.enable', False),
                     'enable_plugins': ENABLE_PLUGINS,
                     'enable_tools': ENABLE_TOOLS,
                     'enable_functions': ENABLE_FUNCTIONS,
@@ -2437,12 +2524,16 @@ async def get_app_config(request: Request):
                     'enable_notifications': config.get('notifications.enable'),
                     'enable_context_compaction': config.get('chat.context_compaction.enable'),
                     'enable_tool_permissions': config.get('chat.tool_permissions.enable'),
+                    'enable_tool_permissions_auto': bool(
+                        config.get('chat.tool_permissions.enable') and config.get('chat.tool_permissions.auto.enable')
+                    ),
                     'enable_web_search': config.get('web.search.enable'),
                     'enable_web_search_confirmation': config.get('web.search.confirmation.enable'),
                     'web_search_confirmation_content': config.get('web.search.confirmation.content'),
                     'enable_code_execution': config.get('code_execution.enable'),
                     'enable_code_interpreter': config.get('code_interpreter.enable'),
                     'enable_image_generation': config.get('image_generation.enable'),
+                    'enable_video_generation': config.get('video_generation.enable'),
                     'enable_autocomplete_generation': config.get('task.autocomplete.enable'),
                     'enable_title_generation': config.get('task.title.enable'),
                     'enable_follow_up_generation': config.get('task.follow_up.enable'),
@@ -2500,6 +2591,10 @@ async def get_app_config(request: Request):
                 'file': {
                     'max_size': config.get('rag.file.max_size'),
                     'max_count': config.get('rag.file.max_count'),
+                    'full_context': bool(
+                        config.get('rag.full_context') or config.get('rag.bypass_embedding_and_retrieval')
+                    ),
+                    'full_text_char_threshold': config.get('rag.full_context_char_threshold'),
                     'image_compression': {
                         'width': config.get('file.image_compression_width'),
                         'height': config.get('file.image_compression_height'),
@@ -3167,10 +3262,10 @@ if os.path.exists(FRONTEND_BUILD_DIR):
     if os.path.exists(pyodide_dir):
         app.mount('/pyodide', CORSStaticFiles(directory=pyodide_dir), name='pyodide')
 
-    app.mount(
+    app.router.routes.append(SPAStaticMount(
         '/',
         SPAStaticFiles(directory=FRONTEND_BUILD_DIR, html=True),
         name='spa-static-files',
-    )
+    ))
 else:
     log.warning(f"Frontend build directory not found at '{FRONTEND_BUILD_DIR}'. Serving API only.")

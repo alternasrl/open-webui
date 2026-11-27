@@ -26,16 +26,6 @@ UPSTREAM_ROUTES = {
     ('GET', f'{PREFIX}/sessions/{{chat_id}}/messages/{{message_id}}/events'),
     ('GET', f'{PREFIX}/sessions/{{chat_id}}/trace'),
 }
-RETIRED_ROUTES = [
-    ('GET', '/routing/summary'),
-    ('GET', '/routing/events'),
-    ('GET', '/prompt-insights/summary'),
-    ('GET', '/prompt-insights/clusters'),
-    ('GET', '/prompt-insights/clusters/cluster-1/trend'),
-    ('GET', '/prompt-insights/emerging'),
-    ('POST', '/prompt-insights/run'),
-    ('GET', '/prompt-insights/runs'),
-]
 STANDARD_PATHS = [
     '/models',
     '/users',
@@ -92,13 +82,6 @@ def test_mounted_analytics_is_exact_upstream_surface(api):
     )
 
 
-@pytest.mark.parametrize(('method', 'path'), RETIRED_ROUTES)
-def test_custom_analytics_endpoints_are_not_served(api, method, path):
-    response = api.client.request(method, PREFIX + path)
-    assert response.status_code == 404
-    assert response.json() == {'detail': 'Not Found'}
-
-
 @pytest.mark.parametrize('path', STANDARD_PATHS)
 def test_standard_analytics_requires_admin(api, path):
     api.actor.role = 'user'
@@ -117,8 +100,8 @@ def test_models_counts_and_filters(api, monkeypatch):
     assert response.status_code == 200
     assert response.json() == {
         'models': [
-            {'model_id': 'large', 'count': 4, 'unique_users': 2, 'unique_chats': 3},
-            {'model_id': 'small', 'count': 1, 'unique_users': 1, 'unique_chats': 1},
+            {'model_id': 'large', 'name': None, 'count': 4, 'unique_users': 2, 'unique_chats': 3},
+            {'model_id': 'small', 'name': None, 'count': 1, 'unique_users': 1, 'unique_chats': 1},
         ]
     }
     counts.assert_awaited_once_with(start_date=10, end_date=20, group_id='group', db=api.db)

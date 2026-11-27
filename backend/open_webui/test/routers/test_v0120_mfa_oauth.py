@@ -492,12 +492,19 @@ def test_workspace_audit_never_captures_content(path, monkeypatch):
 
 
 @pytest.mark.parametrize('valid_sub', [True, False])
-def test_oauth_callback_sanitizes_state_and_evicts_after_save(valid_sub, identity, monkeypatch, caplog):
+@pytest.mark.parametrize('verified', [True, False])
+@pytest.mark.parametrize('fallback_sub', [None, 'identity\n|injected', 'different', 'missing-sub'])
+def test_oauth_callback_sanitizes_state_and_evicts_after_save(
+    valid_sub, verified, fallback_sub, identity, monkeypatch, caplog
+):
+    from authlib.oidc.core import UserInfo
     from open_webui.models.oauth_sessions import OAuthSessions
     from open_webui.utils import oauth
 
     user, credential = identity
-    user.oauth = {'provider': {'sub': 'identity'}}
+    user.oauth = {'provider': {
+        'sub': fallback_sub if valid_sub and fallback_sub not in {None, 'missing-sub'} else 'identity\n|injected'
+    }}
     config = SimpleNamespace(
         ENABLE_OAUTH=True,
         OAUTH_EMAIL_CLAIM='email',
@@ -519,14 +526,23 @@ def test_oauth_callback_sanitizes_state_and_evicts_after_save(valid_sub, identit
     token = {
         'access_token': 'provider-access-secret',
         'id_token': auth.create_token({'sub': 'identity\n|injected', 'amr': ['pwd', 'otp']}),
-        'userinfo': {
-            'sub': 'identity' if valid_sub else '',
+        'userinfo': (UserInfo if verified else dict)({
+            'sub': 'identity\n|injected' if valid_sub else '',
             'email': user.email,
             'name': 'Alice',
+            'amr': ['pwd', 'otp'],
             'password': 'userinfo-secret',
-        },
+        }),
     }
-    manager._clients = {'provider': SimpleNamespace(authorize_access_token=AsyncMock(return_value=token))}
+    if valid_sub and fallback_sub is not None:
+        del token['userinfo']['email']
+    fallback = {'sub': fallback_sub, 'email': user.email, 'name': 'Alice'}
+    if fallback_sub == 'missing-sub':
+        del fallback['sub']
+    manager._clients = {'provider': SimpleNamespace(
+        authorize_access_token=AsyncMock(return_value=token),
+        userinfo=AsyncMock(return_value=fallback),
+    )}
     monkeypatch.setattr(manager, 'update_user_role_from_oauth', AsyncMock(return_value=user))
 
     async def save(**kwargs):
@@ -551,10 +567,14 @@ def test_oauth_callback_sanitizes_state_and_evicts_after_save(valid_sub, identit
         response = asyncio.run(manager.handle_callback(req, 'provider', Response(), db=None))
     assert response.status_code == 307
     assert not hasattr(req.state, 'oidc_raw_id_token')
-    assert '\n' not in req.state.oidc_audit_claims['sub']
-    assert '|' not in req.state.oidc_audit_claims['sub']
+    mismatch = valid_sub and verified and fallback_sub in {'different', 'missing-sub'}
+    if verified and valid_sub and not mismatch:
+        assert req.state.oidc_audit_claims.get('sub') == 'identity%0A%7Cinjected'
+        assert req.state.oidc_audit_claims['mfa'] == 'pwd,otp'
+    else:
+        assert not getattr(req.state, 'oidc_audit_claims', {})
     assert 'userinfo-secret' not in caplog.text
-    if valid_sub:
+    if valid_sub and not mismatch:
         assert user.id not in access_log._cache_data
         assert response.headers['location'].endswith('?mfa=1')
         cookies = SimpleCookie()
@@ -565,6 +585,49 @@ def test_oauth_callback_sanitizes_state_and_evicts_after_save(valid_sub, identit
         assert user.id in access_log._cache_data
         assert '?error=' in response.headers['location']
         assert getattr(req.state, 'auth_audit_outcome', None) == 'failed'
+
+
+@pytest.mark.parametrize('case', ['verified', 'no_nonce', 'bad_signature'])
+def test_authlib_token_response_marks_only_validated_id_tokens(case, monkeypatch):
+    import base64
+    import time
+
+    import jwt
+    from authlib.integrations.starlette_client import OAuth
+    from authlib.oidc.core import UserInfo
+    from joserfc.errors import BadSignatureError
+
+    key = b'synthetic-key-for-tests-only-32bytes'
+    client = OAuth().register(
+        'provider', client_id='client', client_secret='secret',
+        issuer='https://issuer.invalid', id_token_signing_alg_values_supported=['HS256'],
+    )
+    jwk = base64.urlsafe_b64encode(key).rstrip(b'=').decode()
+    monkeypatch.setattr(client, 'fetch_jwk_set', AsyncMock(return_value={'keys': [{'kty': 'oct', 'k': jwk}]}))
+    state = {} if case == 'no_nonce' else {'nonce': 'expected'}
+    monkeypatch.setattr(client.framework, 'get_state_data', AsyncMock(return_value=state))
+    monkeypatch.setattr(client.framework, 'clear_state_data', AsyncMock())
+    now = int(time.time())
+    signed_key = b'wrong-synthetic-key-for-tests-only-32bytes' if case == 'bad_signature' else key
+    token = jwt.encode(
+        {'iss': 'https://issuer.invalid', 'sub': 'subject', 'aud': 'client',
+         'exp': now + 300, 'iat': now, 'nonce': 'expected'},
+        signed_key, algorithm='HS256',
+    )
+    monkeypatch.setattr(client, 'fetch_access_token', AsyncMock(return_value={
+        'access_token': 'opaque', 'id_token': token, 'userinfo': {'sub': 'unverified'},
+    }))
+    req = request('/oauth/provider/login/callback')
+    req.scope['query_string'] = b'code=synthetic&state=state'
+    req.scope['session'] = {}
+
+    if case == 'bad_signature':
+        with pytest.raises(BadSignatureError):
+            asyncio.run(client.authorize_access_token(req))
+    else:
+        result = asyncio.run(client.authorize_access_token(req))
+        assert isinstance(result.get('userinfo'), UserInfo) is (case == 'verified')
+        assert result['userinfo']['sub'] == ('subject' if case == 'verified' else 'unverified')
 
 
 def test_oauth_failed_redirect_is_a_failed_login(caplog):

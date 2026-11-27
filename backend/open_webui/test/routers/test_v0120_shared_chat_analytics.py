@@ -94,6 +94,7 @@ def _in_memory(monkeypatch, callback):
                 await db.commit()
             # Permission resolution is the Task 4 gate; exercise the real transactional turn path.
             monkeypatch.setattr(chats.Chats, 'get_accessible_chat_by_id', AsyncMock(return_value=chat))
+            monkeypatch.setattr(chats.Chats, 'has_chat_access', AsyncMock(return_value=True))
             await callback(sessions, chat)
         finally:
             await engine.dispose()
@@ -197,7 +198,7 @@ def test_collaborator_cannot_edit_others_message(monkeypatch):
     async def scenario(sessions, chat):
         owner_turn = await chats.Chats.insert_chat_turn(
             chat.id,
-            SimpleNamespace(id='owner', name='Owner'),
+            SimpleNamespace(id='owner', name='Owner', role='user'),
             {'id': 'owner-prompt', 'content': 'owner content'},
             [{'message_id': 'owner-reply', 'model_id': 'owner-model'}],
         )
@@ -225,7 +226,7 @@ def test_collaborator_regeneration_keeps_prompt_and_owns_reply(monkeypatch):
     async def scenario(sessions, chat):
         await chats.Chats.insert_chat_turn(
             chat.id,
-            SimpleNamespace(id='owner', name='Owner'),
+            SimpleNamespace(id='owner', name='Owner', role='user'),
             {'id': 'owner-prompt', 'content': 'owner content'},
             [{'message_id': 'owner-reply', 'model_id': 'owner-model'}],
         )

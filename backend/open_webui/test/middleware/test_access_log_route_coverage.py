@@ -42,7 +42,7 @@ def test_terminal_browser_websocket_is_mounted_on_audited_handler():
         route
         for route in app.routes
         if isinstance(route, APIWebSocketRoute)
-        and route.path == '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{kind}'
+        and route.path == '/api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{kind}'
     ]
     assert len(routes) == 1
     assert routes[0].endpoint is browser_ws

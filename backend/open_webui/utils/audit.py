@@ -158,10 +158,12 @@ def log_model_usage(request: Request, user: UserModel, model_id: str, usage: Opt
         logger.error('Failed to log model usage: {}', e)
 
 
-_SECRET_NAME = r'(?:\w*(?:password|passwd|secret|credential|authorization|api[_-]?keys?|tokens?)|keys?|\w+_keys?)'
+_SECRET_NAME = r'\w*(?:password|passwd|secret|credential|authorization|api[_-]?key|token|key)s?'
 _SECRET_KEY = re.compile(_SECRET_NAME, re.IGNORECASE)
+# Secrets cut off by the size limit have no closing quote.
+_SECRET_QUOTED = r'"(?:[^"\\]|\\.)*\\?(?:"|$)'
 _SECRET_JSON_FALLBACK = re.compile(
-    r'"(' + _SECRET_NAME + r')"\s*:\s*(?:"(?:[^"\\]|\\.)*"|\[[^\]]*\])',
+    r'"(' + _SECRET_NAME + r')"\s*:\s*(?:' + _SECRET_QUOTED + r'|\[(?:' + _SECRET_QUOTED + r'|[^\]"])*(?:\]|$))',
     re.IGNORECASE,
 )
 
@@ -181,7 +183,7 @@ def _redact_secret_values(value: Any) -> Any:
     return value
 
 
-def redact_passwords(body: str) -> str:
+def redact_secrets(body: str) -> str:
     """Mask credential-like values (passwords, API keys, tokens, secrets) in a JSON body."""
     if not body:
         return body
@@ -193,6 +195,10 @@ def redact_passwords(body: str) -> str:
     if not isinstance(parsed, (dict, list)):
         return body
     return json.dumps(_redact_secret_values(parsed), ensure_ascii=False)
+
+
+# Backwards-compatible alias for the pre-v0.13.4 name.
+redact_passwords = redact_secrets
 
 
 class AuditLoggingMiddleware:
@@ -273,6 +279,8 @@ class AuditLoggingMiddleware:
                 'CHAT_TASK_RESUME',
                 'AUTOMATION_RUN_READ',
                 'KNOWLEDGE_FILES_VALIDATE',
+                'KNOWLEDGE_EXTERNAL_STORES_READ',
+                'VIDEO_GENERATE',
             }
         )
         capture_body = not private_payload and not (
@@ -373,16 +381,7 @@ class AuditLoggingMiddleware:
 
     async def _resolve_oidc_claims(self, request: Request, user: dict) -> dict[str, Any]:
         """Identity-assurance claims from trusted server state only, never client-supplied tokens."""
-        claims = getattr(request.state, 'oidc_audit_claims', None)
-        if not claims and user.get('id'):
-            from open_webui.middleware.access_log import _resolve_user_context
-
-            try:
-                ctx = await _resolve_user_context(user['id'])
-                claims = {'sub': ctx.oidc_sub, 'mfa': ctx.mfa_status}
-            except Exception:
-                claims = None
-        return claims or {}
+        return getattr(request.state, 'oidc_audit_claims', None) or {}
 
     ALWAYS_LOG_ENDPOINTS = (
         '/api/v1/auths/signin',
@@ -403,6 +402,8 @@ class AuditLoggingMiddleware:
             return True
 
         path = request.url.path.lower()
+        if path in {'/api/v1/auths/sessions/exchange', '/api/v1/auths/sessions/refresh'}:
+            return False
         for endpoint in self.ALWAYS_LOG_ENDPOINTS:
             if path.startswith(endpoint):
                 return False  # Do NOT skip logging for auth endpoints
@@ -437,9 +438,16 @@ class AuditLoggingMiddleware:
 
     async def _log_audit_entry(self, request: Request, context: AuditContext):
         try:
-            user = getattr(request.state, 'auth_audit_user', None) or getattr(request.state, 'user', None)
-            if user is None:
-                user = await self._get_authenticated_user(request)
+            user = getattr(request.state, 'auth_audit_user', None)
+            protocol_actor_only = (
+                request.url.path in {'/api/v1/auths/sessions/exchange', '/api/v1/auths/sessions/refresh'}
+                or audit_route_template(request.method, request.url.path)
+                == '/api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path}'
+            )
+            if not protocol_actor_only:
+                user = user or getattr(request.state, 'user', None)
+                if user is None:
+                    user = await self._get_authenticated_user(request)
 
             user = user.model_dump(include={'id', 'name', 'email', 'role'}) if user else {}
 
@@ -453,8 +461,8 @@ class AuditLoggingMiddleware:
             response_body = context.response_body.decode('utf-8', errors='replace')
 
             # Redact sensitive information
-            request_body = redact_passwords(request_body)
-            response_body = redact_passwords(response_body)
+            request_body = redact_secrets(request_body)
+            response_body = redact_secrets(response_body)
 
             entry = AuditLogEntry(
                 id=request.state.audit_request_id,

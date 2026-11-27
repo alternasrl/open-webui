@@ -594,6 +594,58 @@ class TestNis2SecurityActionsSet:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ('method', 'path', 'expected'),
+    [
+        ('DELETE', '/api/v1/auths/sessions/session-1', ('auth_session', 'session-1')),
+        ('PATCH', '/api/v1/terminals/templates/template-1', ('terminal_template', 'template-1')),
+        ('POST', '/api/v1/terminals/templates/template-1/restart', ('terminal_template', 'template-1')),
+        ('POST', '/api/v1/auths/sessions/refresh', (None, None)),
+        ('GET', '/api/v1/terminals/templates/connections', (None, None)),
+    ],
+)
+def test_session_and_template_audit_targets(method, path, expected):
+    from open_webui.middleware.access_log import _extract_event_object_ref
+
+    assert _extract_event_object_ref(method, path) == expected
+
+
+def test_browser_root_uses_specific_audit_route_without_token():
+    from open_webui.middleware.audit_routes import audit_route_template, match_route_policy
+
+    path = '/api/v1/terminals/server/browser/view/files/ticket-secret/'
+    assert match_route_policy('GET', path).action == 'TERMINAL_BROWSER_READ'
+    assert audit_route_template('GET', path) == (
+        '/api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path}'
+    )
+
+
+def test_oidc_audit_context_does_not_reuse_stale_worker_cache(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from open_webui.middleware import access_log
+    from open_webui.models.oauth_sessions import OAuthSessions
+    from open_webui.models.users import Users
+
+    monkeypatch.setattr(Users, 'get_user_by_id', AsyncMock(return_value=SimpleNamespace(email='u@x', role='user')))
+    sessions = AsyncMock(side_effect=[
+        [SimpleNamespace(token={'userinfo': {'sub': 'before'}})],
+        [SimpleNamespace(token={'userinfo': {'sub': 'after'}})],
+    ])
+    monkeypatch.setattr(OAuthSessions, 'get_sessions_by_user_id', sessions)
+    access_log.invalidate_user_cache('audit-worker-test')
+
+    async def run():
+        assert (await access_log._resolve_user_context('audit-worker-test')).oidc_sub == 'before'
+        assert (await access_log._resolve_user_context('audit-worker-test')).oidc_sub == 'after'
+
+    try:
+        asyncio.run(run())
+    finally:
+        access_log.invalidate_user_cache('audit-worker-test')
+
+
 class TestExtractObjectRef:
     def test_group(self):
         obj_type, obj_id = _extract_object_ref('/api/v1/groups/id/grp-789/update')

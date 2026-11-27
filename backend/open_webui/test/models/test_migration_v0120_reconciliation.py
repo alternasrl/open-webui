@@ -75,7 +75,7 @@ def _git(*args: str) -> str:
 
 def _published_graph(sha: str) -> dict[str, tuple[str, ...]]:
     graph = {}
-    paths = _git('ls-tree', '-r', '--name-only', sha, 'backend/open_webui/migrations/versions')
+    paths = _git('ls-tree', '-r', '--full-tree', '--name-only', sha, 'backend/open_webui/migrations/versions')
     for path in paths.splitlines():
         if path.endswith('.py'):
             revision, parents = _revision_metadata(_git('show', f'{sha}:{path}'))
@@ -96,7 +96,8 @@ def test_single_head_and_published_parents_unchanged():
         if revision in published:
             assert published[revision] == parents, f'divergent published parent: {revision}'
         published[revision] = parents
-    for sha in (UPSTREAM_V0124, FORK_PUBLISHED, 'c38885a1a737da4968f157092f304f3b5481d0bf'):
+    for sha in (UPSTREAM_V0124, FORK_PUBLISHED, 'c38885a1a737da4968f157092f304f3b5481d0bf',
+                '0666e59d26a4d056e0bacee41742486badd71cf8'):
         for revision, parents in _published_graph(sha).items():
             assert published.setdefault(revision, parents) == parents, f'divergent published parent: {revision}'
     graph = {}
@@ -128,9 +129,11 @@ def test_single_head_and_published_parents_unchanged():
     heads = set(graph) - parents
     assert len(heads) == 1, f'expected one head, got {sorted(heads)}'
     head = heads.pop()
-    assert set(graph) - set(published) == {'3a9d5e7c1b42', head}
+    assert head == '7d1e8a4c923b'
+    assert set(graph) - set(published) == {'3a9d5e7c1b42', '5b7c9e2f4a61', '7d1e8a4c923b'}
     assert graph['3a9d5e7c1b42'] == (UPSTREAM_V0124_HEAD, FORK_PUBLISHED_HEAD)
-    assert graph[head] == ('3a9d5e7c1b42', 'e42c8f710a36')
+    assert graph['5b7c9e2f4a61'] == ('3a9d5e7c1b42', 'e42c8f710a36')
+    assert graph[head] == ('5b7c9e2f4a61', '9f6c2a8d1b43')
     assert graph[FORK_PUBLISHED_HEAD] == (FORK_HEAD, UPSTREAM_HEAD)
     assert _scripts().get_heads() == [head]
     merge = _scripts().get_revision(head).module

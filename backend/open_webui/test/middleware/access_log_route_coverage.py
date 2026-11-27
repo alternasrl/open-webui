@@ -34,13 +34,13 @@ REQUIRED_ACTIONS = {
     ('GET', '/api/v1/notifications/inbox/count'): 'NOTIFICATION_INBOX_COUNT',
     ('POST', '/api/v1/notifications/inbox/open'): 'NOTIFICATION_INBOX_OPEN',
     ('PATCH', '/api/v1/notifications/inbox/{id}'): 'NOTIFICATION_INBOX_UPDATE',
-    ('DELETE', '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}'): 'TERMINAL_BROWSER_DELETE',
-    ('GET', '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}'): 'TERMINAL_BROWSER_READ',
-    ('HEAD', '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}'): 'TERMINAL_BROWSER_READ',
-    ('OPTIONS', '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}'): 'TERMINAL_BROWSER_OPTIONS',
-    ('PATCH', '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}'): 'TERMINAL_BROWSER_WRITE',
-    ('POST', '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}'): 'TERMINAL_BROWSER_WRITE',
-    ('PUT', '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}'): 'TERMINAL_BROWSER_WRITE',
+    ('DELETE', '/api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path}'): 'TERMINAL_BROWSER_DELETE',
+    ('GET', '/api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path}'): 'TERMINAL_BROWSER_READ',
+    ('HEAD', '/api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path}'): 'TERMINAL_BROWSER_READ',
+    ('OPTIONS', '/api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path}'): 'TERMINAL_BROWSER_OPTIONS',
+    ('PATCH', '/api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path}'): 'TERMINAL_BROWSER_WRITE',
+    ('POST', '/api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path}'): 'TERMINAL_BROWSER_WRITE',
+    ('PUT', '/api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path}'): 'TERMINAL_BROWSER_WRITE',
     ('POST', '/api/v1/tools/id/{id}/mcp/app/rpc'): 'TOOL_MCP_APP_RPC',
     ('POST', '/api/v1/tools/id/{id}/toggle'): 'TOOL_TOGGLE',
     ('GET', '/api/v1/apps'): 'APP_LIST_READ',
@@ -102,7 +102,7 @@ REQUIRED_ACTIONS = {
     ('POST', '/openai/models/{url_idx}/unload'): 'MODEL_PROVIDER_UNLOAD',
     ('GET', '/openai/models/{url_idx}/sse'): 'MODEL_PROVIDER_SSE',
     ('POST', '/api/v1/retrieval/process/url'): 'RETRIEVAL_PROCESS_URL',
-    ('POST', '/api/v1/images/verify'): 'CONFIG_IMAGES_VERIFY',
+    ('POST', '/api/v1/images/connections/verify'): 'CONFIG_IMAGES_VERIFY',
     ('POST', '/api/v1/configs/suggestions'): 'CONFIG_SUGGESTIONS',
     ('GET', '/api/v1/models/all'): 'MODEL_LIST_ALL',
     ('GET', '/api/v1/models/export'): 'DATA_EXPORT',
@@ -165,7 +165,7 @@ def iter_runtime_routes() -> list[dict[str, object]]:
         if not isinstance(route, Route):
             continue
         methods = route.methods or set()
-        if route.path != '/api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path}':
+        if route.path != '/api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path}':
             methods = methods - {'HEAD', 'OPTIONS'}
         for method in sorted(methods):
             rows.append(

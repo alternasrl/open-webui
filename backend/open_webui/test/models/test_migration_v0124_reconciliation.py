@@ -6,6 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
 import sqlalchemy as sa
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -164,7 +165,8 @@ def test_single_merge_head_joins_upstream_and_fork_heads():
     heads = scripts.get_heads()
     assert len(heads) == 1
     assert set(scripts.get_revision('3a9d5e7c1b42').down_revision) == {UPSTREAM_HEAD, FORK_HEAD}
-    assert set(scripts.get_revision(heads[0]).down_revision) == {'3a9d5e7c1b42', 'e42c8f710a36'}
+    assert set(scripts.get_revision('5b7c9e2f4a61').down_revision) == {'3a9d5e7c1b42', 'e42c8f710a36'}
+    assert set(scripts.get_revision(heads[0]).down_revision) == {'5b7c9e2f4a61', '9f6c2a8d1b43'}
 
 
 def test_empty_database_upgrades_to_single_head(tmp_path):
@@ -232,13 +234,14 @@ def test_revision_graph_has_no_missing_parents_or_cycles():
     assert V0124_MERGE_HEAD in {rev.revision for rev in scripts.iterate_revisions(heads[0], 'base')}
 
 
-def test_published_merge_head_database_upgrade_is_repeatable_and_preserves_data(tmp_path):
-    url = f'sqlite:///{tmp_path / "v0124.db"}'
-    _upgrade(url, V0124_MERGE_HEAD, tmp_path)
+@pytest.mark.parametrize('starting_revision', [V0124_MERGE_HEAD, '5b7c9e2f4a61'])
+def test_published_merge_head_database_upgrade_is_repeatable_and_preserves_data(tmp_path, starting_revision):
+    url = f'sqlite:///{tmp_path / "merged.db"}'
+    _upgrade(url, starting_revision, tmp_path)
     engine = sa.create_engine(url)
     try:
         with engine.begin() as connection:
-            assert _versions(connection) == [V0124_MERGE_HEAD]
+            assert _versions(connection) == [starting_revision]
             _seed_non_analytics(connection)
             connection.execute(
                 _table(connection, 'auth').insert(),
@@ -253,5 +256,23 @@ def test_published_merge_head_database_upgrade_is_repeatable_and_preserves_data(
                 assert _versions(connection) == _scripts().get_heads()
                 assert _snapshot(connection, ('user', 'chat', 'auth')) == non_analytics
                 assert _snapshot(connection, PI_TABLES) == legacy
+    finally:
+        engine.dispose()
+
+
+def test_upstream_v0134_head_upgrades_with_user_and_chat_intact(tmp_path):
+    url = f'sqlite:///{tmp_path / "upstream.db"}'
+    _upgrade(url, '9f6c2a8d1b43', tmp_path)
+    engine = sa.create_engine(url)
+    try:
+        with engine.begin() as connection:
+            _seed_non_analytics(connection)
+            before = _snapshot(connection, ('user', 'chat'))
+        for _ in range(2):
+            _upgrade(url, 'head', tmp_path)
+            with engine.connect() as connection:
+                assert _versions(connection) == _scripts().get_heads()
+                assert _snapshot(connection, ('user', 'chat')) == before
+                assert set(PI_TABLES) <= set(sa.inspect(connection).get_table_names())
     finally:
         engine.dispose()

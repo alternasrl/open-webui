@@ -314,3 +314,7 @@ cypress/screenshots
 
 # Superpowers session artifacts
 .superpowers/
+/evals/
+
+# Local temporary fixtures and screenshots
+/tmp/

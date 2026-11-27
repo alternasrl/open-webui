@@ -16,7 +16,7 @@ logged at WARNING level so SIEM systems can filter on severity.
 Key features:
   • User identity resolved via JWT cookie → DB (email, role).
   • OIDC subject (``sub``) and MFA status (``amr``/``acr``)
-    extracted from server-side OAuth sessions (id_token).
+    included only when supplied in server-side request state.
   • Explicit method/template policies classify mounted business routes into
     semantic actions (AUTH_LOGIN, GROUP_MEMBER_ADD, APP_CONNECT, …).
     Legacy regex fallbacks remain useful for unmatched requests, but never
@@ -25,9 +25,6 @@ Key features:
     on AUTH_LOGIN* → AUTH_LOGIN_FAIL with nis2=Y).
   • Target object (type + id) extracted from URL path for
     audit trail completeness.
-  • Thread-safe LRU cache (2 048 entries, 5 min TTL) avoids
-    repeated DB hits; short TTL (10 s) for entries missing
-    OIDC claims (login race window).
 
 Compatibility
 -------------
@@ -171,7 +168,7 @@ except ImportError:
     pyjwt = None
 
 # ---------------------------------------------------------------------------
-# Thread-safe cache: resolve user UUID → (email, oidc_sub, mfa_status) via DB.
+# Thread-safe cache for user email and role.
 #
 # Design notes for 2 000 users / 200 concurrent:
 #   - maxsize=2048 covers the full user base → ~100 % hit rate after warm-up.
@@ -904,6 +901,15 @@ def _extract_event_object_ref(
     if re.match(r'^/api/v1/terminals/[^/]+/browser/view/', path):
         return None, None
 
+    if method == 'DELETE':
+        match = re.fullmatch(r'/api/v1/auths/sessions/([^/]+)/?', path)
+        if match:
+            return 'auth_session', _sanitize_audit_object_id(match.group(1)[:200])
+    if '{terminal_id}' in audit_route_template(method, path):
+        match = re.match(r'^/api/v1/terminals/templates/([^/]+)(?:/|$)', path)
+        if match:
+            return 'terminal_template', _sanitize_audit_object_id(match.group(1)[:200])
+
     if method == 'GET' and path == '/api/v1/models/export' and query_params is not None:
         raw_ids = query_params.getlist('ids') if hasattr(query_params, 'getlist') else []
         ids: list[str] = []
@@ -972,7 +978,6 @@ class _UserContext(NamedTuple):
 
 _CACHE_MAX = 2048
 _CACHE_TTL = 300  # seconds
-_CACHE_TTL_SHORT = 10  # seconds — for entries missing OIDC claims (login race)
 _cache_lock = threading.Lock()
 _cache_data: dict[str, tuple[_UserContext, float]] = {}  # user_id → (ctx, ts)
 
@@ -1067,20 +1072,24 @@ def _decode_allowed_oidc_audit_claims(id_token_raw: str) -> dict[str, str]:
             options={'verify_signature': False},
             algorithms=['RS256', 'HS256', 'ES256', 'PS256', 'EdDSA'],
         )
-        allowed: dict[str, str] = {}
-        if decoded.get('sub') is not None:
-            allowed['sub'] = str(decoded['sub'])
-        amr = decoded.get('amr')
-        acr = decoded.get('acr')
-        if amr:
-            allowed['mfa'] = ','.join(str(value) for value in amr) if isinstance(amr, list) else str(amr)
-        elif acr:
-            allowed['mfa'] = str(acr)
-        if decoded.get('auth_time') is not None:
-            allowed['auth_time'] = str(decoded['auth_time'])
-        return {key: quote(value[:200], safe='@.,-_:') for key, value in allowed.items()}
+        return _allowed_oidc_audit_claims(decoded)
     except Exception:
         return {}
+
+
+def _allowed_oidc_audit_claims(decoded: dict) -> dict[str, str]:
+    allowed: dict[str, str] = {}
+    if decoded.get('sub') is not None:
+        allowed['sub'] = str(decoded['sub'])
+    amr = decoded.get('amr')
+    acr = decoded.get('acr')
+    if amr:
+        allowed['mfa'] = ','.join(str(value) for value in amr) if isinstance(amr, list) else str(amr)
+    elif acr:
+        allowed['mfa'] = str(acr)
+    if decoded.get('auth_time') is not None:
+        allowed['auth_time'] = str(decoded['auth_time'])
+    return {key: quote(value[:200], safe='@.,-_:') for key, value in allowed.items()}
 
 
 def _bounded_oidc_audit_claims(claims: dict) -> dict[str, str]:
@@ -1098,38 +1107,39 @@ async def _resolve_user_context(user_id: str) -> _UserContext:
     Uses the Users table for email + role and the OAuthSessions table for
     OIDC claims (decrypts the stored id_token server-side — no dependency
     on browser cookies).
-    Thread-safe, bounded cache with TTL.
+    User metadata is cached; OIDC claims are read fresh from shared storage.
     """
     now = time.monotonic()
 
+    cached = None
     with _cache_lock:
         entry = _cache_data.get(user_id)
         if entry is not None:
             ctx, ts = entry
-            # Use shorter TTL when OIDC claims are missing (login race condition)
-            ttl = _CACHE_TTL if ctx.oidc_sub else _CACHE_TTL_SHORT
-            if now - ts < ttl:
-                return ctx
-            del _cache_data[user_id]
+            if now - ts < _CACHE_TTL:
+                cached = ctx
+            else:
+                del _cache_data[user_id]
 
     # --- DB lookups (outside lock) ---
-    email: Optional[str] = None
+    email: Optional[str] = cached.email if cached else None
     oidc_sub: Optional[str] = None
     mfa_status: Optional[str] = None
-    role: Optional[str] = None
+    role: Optional[str] = cached.role if cached else None
 
     # 1) Resolve email + role from Users table (Log360: duser + spriv)
-    try:
-        from open_webui.models.users import Users
+    if cached is None:
+        try:
+            from open_webui.models.users import Users
 
-        user = await Users.get_user_by_id(user_id)
-        if user:
-            if getattr(user, 'email', None):
-                email = str(user.email)
-            if getattr(user, 'role', None):
-                role = str(user.role)
-    except Exception:
-        pass
+            user = await Users.get_user_by_id(user_id)
+            if user:
+                if getattr(user, 'email', None):
+                    email = str(user.email)
+                if getattr(user, 'role', None):
+                    role = str(user.role)
+        except Exception:
+            pass
 
     # 2) Resolve OIDC claims from server-side OAuth session
     try:
@@ -1170,10 +1180,11 @@ async def _resolve_user_context(user_id: str) -> _UserContext:
 
     ctx = _UserContext(email=email, oidc_sub=oidc_sub, mfa_status=mfa_status, role=role)
 
-    with _cache_lock:
-        while len(_cache_data) >= _CACHE_MAX:
-            _cache_data.pop(next(iter(_cache_data)))
-        _cache_data[user_id] = (ctx, time.monotonic())
+    if cached is None:
+        with _cache_lock:
+            while len(_cache_data) >= _CACHE_MAX:
+                _cache_data.pop(next(iter(_cache_data)))
+            _cache_data[user_id] = (_UserContext(email, None, None, role), time.monotonic())
 
     return ctx
 
@@ -1251,6 +1262,17 @@ def log_terminal_browser_handshake(user, server_id: str, status_code: int, heade
         f'action=TERMINAL_BROWSER_WS | outcome={outcome} | nis2=Y | object=terminal:{server_id} | '
         f'ua=- | - - "WEBSOCKET /api/v1/terminals/{{server_id}}/browser/view/{{sid}}/{{ticket}}/{{kind}}" '
         f'{status_code}'
+    )
+
+
+def log_tether_handshake(user, status_code: int, headers) -> None:
+    email = quote(str(getattr(user, 'email', None) or getattr(user, 'id', None) or 'anonymous')[:200], safe='@.-_')
+    role = _sanitize_audit_object_id(str(getattr(user, 'role', None) or '-')[:200])
+    correlation_id = _extract_correlation_id(headers) or '-'
+    logging.getLogger('open_webui.access').warning(
+        f'email={email} | session_id=- | correlation_id={correlation_id} | oidc_sub=- | mfa=- | role={role} | '
+        f'action=TETHER_CONNECT | outcome={_outcome_from_status(status_code)} | nis2=Y | object=-:- | '
+        f'ua=- | - - "WEBSOCKET /api/v1/tether/connect" {status_code}'
     )
 
 
@@ -1369,11 +1391,6 @@ class AccessLogMiddleware:
                 # optional context lookup fails during exception handling.
                 user_display = quote(str(actor.email or actor.id)[:200], safe='@.-_')
                 role = _sanitize_audit_object_id(str(actor.role or '-')[:200])
-                try:
-                    ctx = await _resolve_user_context(actor.id)
-                    oidc_sub, mfa_status = ctx.oidc_sub, ctx.mfa_status
-                except Exception:
-                    pass
             allowed_claims = _bounded_oidc_audit_claims(getattr(request.state, 'oidc_audit_claims', {}))
             if allowed_claims:
                 oidc_sub, mfa_status = allowed_claims.get('sub'), allowed_claims.get('mfa')

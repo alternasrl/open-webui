@@ -266,10 +266,10 @@ revocation_log = logging.getLogger(f'{__name__}.revocation')
 revocation_log.addFilter(RateLimitFilter())
 
 
-async def is_valid_token(decoded, redis=None) -> bool:
+async def is_valid_token(decoded, redis=None, *, strict_revocation=False) -> bool:
     """Check persistent account revocation, then optional Redis per-token revocation.
 
-    Database failures fail closed. Redis failures retain the existing availability policy.
+    Database failures fail closed. Redis failures fail closed only when requested.
     """
     from open_webui.utils.mfa import get_auth, get_mfa_config, is_mfa_required
 
@@ -279,6 +279,18 @@ async def is_valid_token(decoded, redis=None) -> bool:
     token_type = decoded.get('typ', 'session')
     if token_type not in {'session', 'automation', 'subagent'}:
         return False
+    if decoded.get('sid'):
+        from open_webui.models.auth_sessions import AuthSessions
+        import time
+
+        session = await AuthSessions.get(decoded['sid'])
+        if (
+            not session
+            or session.user_id != decoded.get('id')
+            or session.refresh_token_id is None
+            or session.expires_at <= int(time.time())
+        ):
+            return False
     if token_type == 'session':
         config = await get_mfa_config()
         if is_mfa_required(decoded.get('auth_method', ''), config):
@@ -314,6 +326,9 @@ async def is_valid_token(decoded, redis=None) -> bool:
                 except (ValueError, TypeError):
                     pass
     except RedisError as e:
+        if strict_revocation:
+            revocation_log.warning('Revocation check failed; rejecting token: %s', type(e).__name__)
+            return False
         revocation_log.warning('Revocation check failed; accepting token: %s', e)
 
     return True
@@ -567,10 +582,12 @@ def get_verified_user(user=Depends(get_current_user)):
     return user
 
 
-async def get_verified_user_by_token(token: str, redis=None):
+async def get_verified_user_by_token(token: str, redis=None, *, strict_revocation=False):
     """Resolve a verified user from a raw token, for WebSocket handshakes that run outside the HTTP dependency chain."""
     decoded = decode_token(token)
-    if decoded is None or 'id' not in decoded or not await is_valid_token(decoded, redis):
+    if decoded is None or 'id' not in decoded or not await is_valid_token(
+        decoded, redis, strict_revocation=strict_revocation
+    ):
         return None
 
     user = await Users.get_user_by_id(decoded['id'])

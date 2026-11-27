@@ -9,33 +9,34 @@ import asyncio
 import json
 import logging
 import re
-from contextlib import suppress
+from contextlib import nullcontext, suppress
+from functools import wraps
 from html import escape
 import posixpath
+import time
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 import aiohttp
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket
+import anyio
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
+from multidict import CIMultiDict
 from open_webui.config import TERMINAL_PROXY_HEADERS
-from open_webui.env import AIOHTTP_CLIENT_SESSION_SSL, ENABLE_TOOL_SERVERS
+from open_webui.env import AIOHTTP_CLIENT_SESSION_SSL, ENABLE_OTEL, ENABLE_TOOL_SERVERS
 from open_webui.events import EVENTS, publish_event
-from open_webui.models.config import Config
 from open_webui.models.groups import Groups
+from open_webui.routers.templates import router as templates_router
 from open_webui.utils.access_control import has_connection_access
-from open_webui.utils.auth import get_verified_user, get_verified_user_by_token
-from open_webui.utils.browser import browser_access, browser_ticket
+from open_webui.utils.auth import decode_token, get_verified_user, get_verified_user_by_token
+from open_webui.utils.browser import browser_access, browser_issuer, create_browser_token
+from open_webui.utils.tether import RelayInterrupted, get_terminal_connections, get_terminal_client
 from open_webui.utils.headers import bearer_auth_header, normalize_bearer_token
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.terminals import (
-    TERMINAL_CONTEXT_HEADER,
+    find_terminal_connection,
+    terminal_headers,
     get_terminal_server_url,
-    is_terminal_orchestrator,
     terminal_chat_uploads,
-    terminal_context_available,
-    terminal_context_config,
-    terminal_context_id,
-    terminal_contexts,
 )
 from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
@@ -44,9 +45,24 @@ from yarl import URL
 log = logging.getLogger(__name__)
 
 router = APIRouter()
+router.include_router(templates_router, prefix='/templates')
 
 STREAMING_CONTENT_TYPES = ('application/octet-stream', 'image/', 'application/pdf', 'text/event-stream')
 ADMIN_API_PATHS = ('api/v1/policies', 'api/v1/status', 'api/v1/terminals')
+BROWSER_ACCESS_RECHECK_SECONDS = 10
+
+
+def _without_http_tracing(handler):
+    @wraps(handler)
+    async def wrapped(*args, **kwargs):
+        if ENABLE_OTEL:
+            from opentelemetry.instrumentation.utils import suppress_instrumentation
+
+            with suppress_instrumentation():
+                return await handler(*args, **kwargs)
+        return await handler(*args, **kwargs)
+
+    return wrapped
 # Drop the upstream's server and date: uvicorn adds its own and forwarding both duplicates them.
 STRIPPED_RESPONSE_HEADERS = frozenset(
     ('transfer-encoding', 'connection', 'content-encoding', 'content-length', 'server', 'date')
@@ -160,76 +176,203 @@ def _sanitize_proxy_path(path: str) -> str | None:
 
 
 @router.api_route(
-    '/{server_id}/browser/view/{sid}/{ticket}/{path:path}',
+    '/{server_id}/browser/view/{sid}/{browser_token}/{path:path}',
     methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'],
 )
-async def browser_http(request: Request, server_id: str, sid: str, ticket: str, path: str):
-    user, data = await browser_access(server_id, sid, ticket)
+@_without_http_tracing
+async def browser_http(request: Request, server_id: str, sid: str, browser_token: str, path: str):
+    claims = decode_token(browser_token)
+    if not claims or not claims.get('exp'):
+        raise HTTPException(401, 'Browser session expired')
+    try:
+        async with asyncio.timeout(max(0, claims['exp'] - time.time())):
+            user, data = await browser_access(server_id, sid, browser_token, request)
+    except TimeoutError:
+        raise HTTPException(401, 'Browser session expired') from None
+    if time.time() >= claims['exp']:
+        raise HTTPException(401, 'Browser session expired')
     request.state.auth_audit_user = user
-    request.state.browser_auth = data['relay']
-    request.scope['path_params']['chat_id'] = data.get('chat', '')
-    return await proxy_terminal(server_id, f'browser/view/{sid}/{data["capability"]}/{path}', request, user)
+    if data.get('resource') == 'files':
+        if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+            raise HTTPException(405, 'File preview tokens are read-only')
+        file_path = _sanitize_proxy_path(path)
+        if file_path is None:
+            raise HTTPException(400, 'Invalid file path')
+        path = f'files/serve/{file_path}'
+    else:
+        path = f'browser/view/{sid}/{data["capability"]}/{path}'
+    async def watch():
+        async with asyncio.timeout(max(0, data['exp'] - time.time())):
+            await watch_access(server_id, sid, browser_token, request)
+
+    setup = asyncio.create_task(_proxy_terminal(
+        server_id, path, request, user, context=browser_context(data), browser_auth=data['relay'],
+    ))
+    watcher = asyncio.create_task(watch())
+    handed_off = False
+    try:
+        done, _ = await asyncio.wait((setup, watcher), return_when=asyncio.FIRST_COMPLETED)
+        if watcher in done or time.time() >= data['exp']:
+            if watcher.done():
+                try:
+                    watcher.result()
+                except (TimeoutError, HTTPException):
+                    pass
+                except Exception as error:
+                    log.warning('Browser request access check failed: %s', type(error).__name__)
+            raise HTTPException(401, 'Browser session expired')
+        response = setup.result()
+        if isinstance(response, StreamingResponse):
+            response = BrowserStreamingResponse(response, server_id, sid, browser_token, request, data['exp'])
+        handed_off = True
+        return response
+    finally:
+        watcher.cancel()
+        if not setup.done():
+            setup.cancel()
+        with anyio.CancelScope(shield=True):
+            await asyncio.gather(setup, watcher, return_exceptions=True)
+            if not handed_off and not setup.cancelled() and setup.exception() is None:
+                response = setup.result()
+                if isinstance(response, StreamingResponse) and response.background is not None:
+                    await response.background()
 
 
-async def relay_from_browser(ws, upstream):
+class BrowserStreamingResponse(StreamingResponse):
+    def __init__(self, response, server_id, sid, browser_token, request, expiry):
+        super().__init__(response.body_iterator, status_code=response.status_code)
+        self.raw_headers = response.raw_headers
+        self.cleanup = response.background
+        self.server_id = server_id
+        self.sid = sid
+        self.browser_token = browser_token
+        self.request = request
+        self.expiry = expiry
+
+    async def stream_response(self, send):
+        if ENABLE_OTEL:
+            from opentelemetry.instrumentation.utils import suppress_instrumentation
+
+            tracing = suppress_instrumentation()
+        else:
+            tracing = nullcontext()
+        with tracing:
+            async def close_stream():
+                try:
+                    if hasattr(self.body_iterator, 'aclose'):
+                        await self.body_iterator.aclose()
+                finally:
+                    if self.cleanup is not None:
+                        await self.cleanup()
+
+            if self.expiry <= time.time():
+                try:
+                    await send({'type': 'http.response.start', 'status': 401, 'headers': []})
+                    await send({'type': 'http.response.body', 'body': b''})
+                finally:
+                    with anyio.CancelScope(shield=True):
+                        await close_stream()
+                return
+
+            async def watch():
+                async with asyncio.timeout(max(0, self.expiry - time.time())):
+                    await watch_access(self.server_id, self.sid, self.browser_token, self.request)
+
+            async def stream():
+                try:
+                    await super(BrowserStreamingResponse, self).stream_response(send)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    log.error('Terminal browser stream interrupted: %s', type(error).__name__)
+                    raise RuntimeError('Terminal browser stream interrupted') from None
+
+            watcher = asyncio.create_task(watch())
+            streaming = asyncio.create_task(stream())
+            try:
+                done, _ = await asyncio.wait((streaming, watcher), return_when=asyncio.FIRST_COMPLETED)
+                if watcher in done:
+                    try:
+                        watcher.result()
+                    except (TimeoutError, HTTPException):
+                        pass
+                    except Exception as error:
+                        log.warning('Browser stream access check failed: %s', type(error).__name__)
+                else:
+                    await streaming
+            finally:
+                watcher.cancel()
+                streaming.cancel()
+                with anyio.CancelScope(shield=True):
+                    await asyncio.gather(watcher, streaming, return_exceptions=True)
+                    await close_stream()
+
+
+async def relay_from_browser(ws, upstream, verify_access):
     while True:
         msg = await ws.receive()
         if msg['type'] == 'websocket.disconnect':
             return
+        await verify_access()
         if msg.get('bytes') is not None:
             await upstream.send_bytes(msg['bytes'])
         elif msg.get('text') is not None:
             await upstream.send_str(msg['text'])
 
 
-async def relay_to_browser(ws, upstream):
+async def relay_to_browser(ws, upstream, verify_access):
     async for msg in upstream:
+        await verify_access()
         if msg.type == aiohttp.WSMsgType.TEXT:
             await ws.send_text(msg.data)
         elif msg.type == aiohttp.WSMsgType.BINARY:
             await ws.send_bytes(msg.data)
         else:
             return
+    code = upstream.close_code or 1011
+    await ws.close(code=1011 if code in (1005, 1006, 1015) else code)
 
 
-async def watch_access(server_id, sid, ticket):
+async def watch_access(server_id, sid, browser_token, request):
     while True:
-        await asyncio.sleep(10)
-        current_user, _ = await browser_access(server_id, sid, ticket)
-        latest = await Config.get('terminal_server.connections', []) or []
-        current = next((c for c in latest if c.get('id') == server_id), None)
-        if (
-            not current
-            or not current.get('enabled', True)
-            or not ENABLE_TOOL_SERVERS
-            or not await has_connection_access(current_user, current)
-            or not terminal_context_available(current, 'chat')
-        ):
+        claims = decode_token(browser_token)
+        if not claims or not claims.get('exp'):
+            raise HTTPException(401, 'Browser session expired')
+        await asyncio.sleep(max(0, min(BROWSER_ACCESS_RECHECK_SECONDS, claims['exp'] - time.time())))
+        async with asyncio.timeout(BROWSER_ACCESS_RECHECK_SECONDS):
+            current_user, data = await browser_access(server_id, sid, browser_token, request)
+            current = await find_terminal_connection(current_user, server_id, browser_context(data), request=request)
+        if not current:
             return
 
 
-@router.websocket('/{server_id}/browser/view/{sid}/{ticket}/{kind}')
-async def browser_ws(ws: WebSocket, server_id: str, sid: str, ticket: str, kind: str):
+@router.websocket('/{server_id}/browser/view/{sid}/{browser_token}/{kind}')
+@_without_http_tracing
+async def browser_ws(ws: WebSocket, server_id: str, sid: str, browser_token: str, kind: str):
     from open_webui.middleware.access_log import log_terminal_browser_handshake
 
     user = None
     try:
-        user, data = await browser_access(server_id, sid, ticket)
-        connections = await Config.get('terminal_server.connections', []) or []
-        connection = next((c for c in connections if c.get('id') == server_id), None)
+        claims = decode_token(browser_token)
+        if not claims or not claims.get('exp'):
+            raise HTTPException(401, 'Browser session expired')
+        async with asyncio.timeout(max(0, claims['exp'] - time.time())):
+            user, data = await browser_access(server_id, sid, browser_token, ws)
+            connection = await find_terminal_connection(user, server_id, browser_context(data), request=ws)
+        if time.time() >= claims['exp']:
+            raise HTTPException(401, 'Browser session expired')
         if (
             kind not in ('ws', 'stream', 'vnc')
+            or data.get('resource') == 'files'
             or not ENABLE_TOOL_SERVERS
             or not connection
-            or not connection.get('enabled', True)
-            or not await has_connection_access(user, connection)
-            or not terminal_context_available(connection, 'chat')
         ):
             raise HTTPException(403, 'Browser access denied')
         chat = data.get('chat', '')
-        context = terminal_context_id(connection, {'chat_id': chat}, 'chat')
-        if terminal_context_config(connection, 'chat').get('context_id') == 'chat_id' and not context:
-            raise HTTPException(403, 'Saved chat required')
+    except TimeoutError:
+        log_terminal_browser_handshake(None, server_id, 401, ws.headers)
+        await ws.close(code=4001)
+        return
     except HTTPException as exc:
         log_terminal_browser_handshake(user, server_id, exc.status_code, ws.headers)
         await ws.close(code=4001)
@@ -245,9 +388,7 @@ async def browser_ws(ws: WebSocket, server_id: str, sid: str, ticket: str, kind:
     try:
         base = get_terminal_server_url(connection).replace('https://', 'wss://').replace('http://', 'ws://')
         url = f'{base}/browser/view/{sid}/{quote(data["capability"], safe="")}/{kind}'
-        headers = {'X-User-Id': user.id, 'X-Session-Id': chat}
-        if context:
-            headers[TERMINAL_CONTEXT_HEADER] = context
+        headers = {'X-User-Id': user.id, 'X-Session-Id': chat, **terminal_headers(connection)}
         if data['relay'].get('authorization'):
             headers['Authorization'] = data['relay']['authorization']
     except Exception:
@@ -255,8 +396,37 @@ async def browser_ws(ws: WebSocket, server_id: str, sid: str, ticket: str, kind:
         raise
     tasks = []
     handshake_logged = False
+    parent_task = asyncio.current_task()
+    access_expired = False
+
+    async def close_on_expiry():
+        nonlocal access_expired
+        try:
+            claims = decode_token(browser_token)
+            if not claims or not claims.get('exp'):
+                raise HTTPException(401, 'Browser session expired')
+            async with asyncio.timeout(max(0, claims['exp'] - time.time())):
+                await watch_access(server_id, sid, browser_token, ws)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.debug('Browser access ended: %s', type(exc).__name__)
+        access_expired = True
+        for task in tasks:
+            task.cancel()
+        parent_task.cancel()
+        with suppress(Exception):
+            await ws.close(code=4001)
+
+    watcher = asyncio.create_task(close_on_expiry())
     try:
-        async with aiohttp.ClientSession(cookies=data['relay'].get('cookies', {}), trust_env=True) as client:
+        async with get_terminal_client(
+            base,
+            connection.get('instance_user_id', user.id),
+            service=connection.get('service', 'open_terminal'),
+            cookies=data['relay'].get('cookies', {}),
+            trust_env=True,
+        ) as client:
             async with client.ws_connect(
                 url,
                 headers=headers,
@@ -265,12 +435,20 @@ async def browser_ws(ws: WebSocket, server_id: str, sid: str, ticket: str, kind:
             ) as upstream:
                 log_terminal_browser_handshake(user, server_id, 200, ws.headers)
                 handshake_logged = True
+
+                async def verify_access():
+                    current_user, current_data = await browser_access(server_id, sid, browser_token, ws)
+                    if not await find_terminal_connection(current_user, server_id, browser_context(current_data), request=ws):
+                        raise HTTPException(403, 'Browser access denied')
+
                 tasks = [
-                    asyncio.create_task(relay_from_browser(ws, upstream)),
-                    asyncio.create_task(relay_to_browser(ws, upstream)),
-                    asyncio.create_task(watch_access(server_id, sid, ticket)),
+                    asyncio.create_task(relay_from_browser(ws, upstream, verify_access)),
+                    asyncio.create_task(relay_to_browser(ws, upstream, verify_access)),
                 ]
                 await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    except asyncio.CancelledError:
+        if not access_expired:
+            raise
     except aiohttp.WSServerHandshakeError as exc:
         if not handshake_logged:
             log_terminal_browser_handshake(user, server_id, 403 if exc.status in (401, 403, 404) else 500, ws.headers)
@@ -280,9 +458,10 @@ async def browser_ws(ws: WebSocket, server_id: str, sid: str, ticket: str, kind:
             log_terminal_browser_handshake(user, server_id, 500, ws.headers)
         log.debug('Browser relay disconnected: %s', type(exc).__name__)
     finally:
+        watcher.cancel()
         for task in tasks:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.gather(watcher, *tasks, return_exceptions=True)
         with suppress(Exception):
             await ws.close(code=1011)
 
@@ -293,19 +472,21 @@ async def list_terminal_servers(request: Request, user=Depends(get_verified_user
     if not ENABLE_TOOL_SERVERS:
         return []
 
-    connections = await Config.get('terminal_server.connections', []) or []
+    connections = await get_terminal_connections(user)
     user_group_ids = {group.id for group in await Groups.get_groups_by_member_id(user.id, include_inherited=True)}
 
     return [
         {
             'id': connection.get('id', ''),
-            'url': connection.get('url', ''),
+            'url': '' if connection.get('owner_id') else connection.get('url', ''),
             'name': connection.get('name', ''),
-            'contexts': terminal_contexts(connection),
+            'template_id': connection.get('template_id'),
+            'scope': connection.get('scope'),
             'config': {'chat_uploads': terminal_chat_uploads(connection)},
         }
         for connection in connections
-        if connection.get('enabled', True) and await has_connection_access(user, connection, user_group_ids)
+        if connection.get('enabled', True)
+        and (connection.get('template_id') or await has_connection_access(user, connection, user_group_ids))
     ]
 
 
@@ -321,22 +502,30 @@ async def proxy_terminal(
     request: Request,
     user=Depends(get_verified_user),
 ):
-    """Proxy a request to the admin terminal server identified by *server_id*."""
+    safe_path = _sanitize_proxy_path(path)
+    if safe_path and safe_path.startswith('browser/sessions') and request.method in ('GET', 'POST', 'PATCH'):
+        await browser_issuer(request, user.id)
+    return await _proxy_terminal(
+        server_id,
+        path,
+        request,
+        user,
+        context={
+            'instance_user_id': request.headers.get('x-terminal-user-id'),
+            'chat_id': request.path_params.get('chat_id') or request.headers.get('x-session-id'),
+            'model_id': request.headers.get('x-terminal-model-id'),
+        },
+    )
+
+
+async def _proxy_terminal(server_id, path, request, user, *, context, browser_auth=None):
     if not ENABLE_TOOL_SERVERS:
         return JSONResponse({'error': 'Tool servers are disabled'}, status_code=403)
 
-    connections = await Config.get('terminal_server.connections', []) or []
-    connection = next((c for c in connections if c.get('id') == server_id), None)
+    connection = await find_terminal_connection(user, server_id, context, request=request)
 
     if connection is None:
         return JSONResponse({'error': f"Terminal server '{server_id}' not found"}, status_code=404)
-
-    if not connection.get('enabled', True):
-        return JSONResponse({'error': 'Terminal server disabled'}, status_code=403)
-
-    user_group_ids = {group.id for group in await Groups.get_groups_by_member_id(user.id, include_inherited=True)}
-    if not await has_connection_access(user, connection, user_group_ids):
-        return JSONResponse({'error': 'Access denied'}, status_code=403)
 
     base_url = get_terminal_server_url(connection)
     if not base_url:
@@ -362,20 +551,12 @@ async def proxy_terminal(
 
     headers = {'X-User-Id': user.id}
     # Forward per-session cwd tracking header
-    session_id = request.path_params.get('chat_id') or request.headers.get('x-session-id')
+    session_id = context.get('chat_id')
     if session_id:
         headers['X-Session-Id'] = session_id
-        if not terminal_context_available(connection, 'chat'):
-            return JSONResponse({'error': 'Terminal server is not available in chats'}, status_code=403)
-        context_id = terminal_context_id(connection, {'chat_id': session_id}, 'chat')
-        if terminal_context_config(connection, 'chat').get('context_id') == 'chat_id' and not context_id:
-            return JSONResponse({'error': 'A saved chat is required for this terminal'}, status_code=409)
-        if context_id:
-            headers[TERMINAL_CONTEXT_HEADER] = context_id
     cookies = getattr(request, 'cookies', {}) if connection.get('forward_cookies', False) else {}
     auth_type = connection.get('auth_type', 'bearer')
 
-    browser_auth = getattr(request.state, 'browser_auth', None)
     if browser_auth is not None:
         cookies = browser_auth.get('cookies', {})
         if browser_auth.get('authorization'):
@@ -411,17 +592,40 @@ async def proxy_terminal(
             if value := request.headers.get(name):
                 headers[name] = value
 
+    headers.update(terminal_headers(connection))
     content_type = request.headers.get('content-type')
     if content_type:
         headers['Content-Type'] = content_type
 
-    session = aiohttp.ClientSession(
+    if connection.get('template_id') and safe_path == 'files/preview' and request.method == 'POST':
+        browser_token = await create_browser_token(
+            server_id,
+            user.id,
+            context.get('instance_user_id'),
+            session_id or '',
+            {'id': 'files', 'token': ''},
+            headers,
+            cookies,
+            request=request,
+            resource='files',
+        )
+        base = request.url.path.removesuffix('/files/preview')
+        return {'url': f'{base}/browser/view/files/{quote(browser_token, safe="")}/'}
+
+    if safe_path.startswith('browser/sessions') and request.method in ('GET', 'POST', 'PATCH'):
+        await browser_issuer(request, user.id)
+
+    session = get_terminal_client(
+        base_url,
+        connection.get('instance_user_id', user.id),
+        service=connection.get('service', 'open_terminal'),
         timeout=aiohttp.ClientTimeout(total=300, connect=10),
         trust_env=True,
     )
 
     try:
-        body = await request.body()
+        has_body = 'content-length' in request.headers or 'transfer-encoding' in request.headers
+        body = request.stream() if has_body else None
 
         upstream_response = await session.request(
             method=request.method,
@@ -434,13 +638,14 @@ async def proxy_terminal(
         )
 
         upstream_content_type = upstream_response.headers.get('content-type', '')
-        filtered_headers = {
-            key: value
+        # Case-insensitive and multi-valued, like the upstream headers: admin headers replace the
+        # terminal's whatever their case, and repeated headers such as Set-Cookie all survive.
+        filtered_headers = CIMultiDict(
+            (key, value)
             for key, value in upstream_response.headers.items()
             if key.lower() not in STRIPPED_RESPONSE_HEADERS
-        }
-        if TERMINAL_PROXY_HEADERS:
-            filtered_headers.update(TERMINAL_PROXY_HEADERS)
+        )
+        filtered_headers.update(TERMINAL_PROXY_HEADERS)
 
         port_match = re.match(r'^proxy/(\d+)/', safe_path)
         port_prefix = None
@@ -451,9 +656,6 @@ async def proxy_terminal(
                 remote_origin = f'http://localhost:{port_match[1]}'
                 destination = urlsplit(urljoin(f'{remote_origin}/{safe_path[len(port_match[0]) :]}', location))
                 if destination.netloc == urlsplit(remote_origin).netloc:
-                    filtered_headers = {
-                        key: value for key, value in filtered_headers.items() if key.lower() != 'location'
-                    }
                     filtered_headers['Location'] = (
                         port_prefix
                         + destination.path.lstrip('/')
@@ -465,8 +667,10 @@ async def proxy_terminal(
         if any(t in upstream_content_type for t in STREAMING_CONTENT_TYPES):
 
             async def cleanup():
-                await upstream_response.release()
-                await session.close()
+                try:
+                    await upstream_response.release()
+                finally:
+                    await session.close()
 
             return StreamingResponse(
                 content=upstream_response.content.iter_any(),
@@ -484,8 +688,15 @@ async def proxy_terminal(
         ):
             browser_session = json.loads(response_body)
             if isinstance(browser_session, dict) and browser_session.get('id') and browser_session.get('token'):
-                browser_session['token'] = browser_ticket(
-                    server_id, user.id, session_id or '', browser_session, headers, cookies
+                browser_session['token'] = await create_browser_token(
+                    server_id,
+                    user.id,
+                    context.get('instance_user_id'),
+                    session_id or '',
+                    browser_session,
+                    headers,
+                    cookies,
+                    request=request,
                 )
                 response_body = json.dumps(browser_session).encode()
         if port_prefix and 'text/html' in upstream_content_type:
@@ -496,9 +707,19 @@ async def proxy_terminal(
 
         return Response(content=response_body, status_code=status_code, headers=filtered_headers)
 
+    except asyncio.CancelledError:
+        with anyio.CancelScope(shield=True):
+            await session.close()
+        raise
     except ClientDisconnect:
         await session.close()
         return Response(status_code=499)
+    except RelayInterrupted as error:
+        await session.close()
+        return JSONResponse(error.result(), status_code=502)
+    except HTTPException:
+        await session.close()
+        raise
     except (aiohttp.ClientConnectionError, TimeoutError) as error:
         await session.close()
         if browser_auth is not None:
@@ -538,10 +759,13 @@ async def _resolve_authenticated_connection(ws: WebSocket, server_id: str):
     except (TimeoutError, JSONCodec.JSONDecodeError):
         await ws.close(code=4001, reason='Auth timeout or invalid payload')
         return None
+    except WebSocketDisconnect:
+        return None
     except Exception:
         await ws.close(code=4001, reason='Invalid token')
         return None
 
+    ws.state.auth = payload
     result = await _resolve_terminal_access(ws, server_id, token)
     if result is None:
         return None
@@ -566,24 +790,19 @@ async def _resolve_terminal_access(ws: WebSocket, server_id: str, token: str):
         return None
 
     # Resolve terminal server
-    connections = await Config.get('terminal_server.connections', []) or []
-    connection = next((c for c in connections if c.get('id') == server_id), None)
+    try:
+        connection = await find_terminal_connection(user, server_id, socket_metadata(ws), request=ws)
+    except HTTPException as exc:
+        await ws.close(code=4003, reason=str(exc.detail))
+        return None
 
     if connection is None:
-        await ws.close(code=4004, reason='Terminal server not found')
+        if server_id.startswith('tether:'):
+            await ws.close(code=1013, reason='Tether is offline. Reconnecting.')
+        else:
+            await ws.close(code=4004, reason='Terminal server not found')
         return None
 
-    if not connection.get('enabled', True):
-        await ws.close(code=4003, reason='Terminal server disabled')
-        return None
-
-    if not await has_connection_access(user, connection):
-        await ws.close(code=4003, reason='Access denied')
-        return None
-
-    if not terminal_context_available(connection, 'chat'):
-        await ws.close(code=4003, reason='Terminal server is not available in chats')
-        return None
     return user, connection
 
 
@@ -648,19 +867,12 @@ async def _proxy_terminal_websocket(
 
     upstream_params = {}
     # For orchestrator-backed servers, pass user_id
-    upstream_params['user_id'] = user.id
+    upstream_params['user_id'] = connection.get('instance_user_id', user.id)
     if stream_path.startswith('execute/'):
         for key in ('offset', 'tail'):
             if key in ws.query_params:
                 upstream_params[key] = ws.query_params[key]
-    context_id = terminal_context_id(connection, {'chat_id': chat_id}, 'chat')
-    upstream_headers = {'X-User-Id': user.id, 'X-Session-Id': chat_id}
-    if terminal_context_config(connection, 'chat').get('context_id') == 'chat_id' and not context_id:
-        await ws.close(code=4003, reason='A saved chat is required for this terminal')
-        return
-    if context_id:
-        upstream_headers[TERMINAL_CONTEXT_HEADER] = context_id
-
+    upstream_headers = {'X-User-Id': user.id, 'X-Session-Id': chat_id, **terminal_headers(connection)}
     import urllib.parse
 
     # Encode session_id as an opaque path segment so it cannot smuggle '?'/'#'/'&' (at any
@@ -674,7 +886,9 @@ async def _proxy_terminal_websocket(
 
     request = Request({**ws.scope, 'type': 'http', 'method': 'GET'})
     opened = False
-    session = aiohttp.ClientSession()
+    session = get_terminal_client(
+        base_url, connection.get('instance_user_id', user.id), service=connection.get('service', 'open_terminal')
+    )
     try:
         async with session.ws_connect(
             upstream_url,
@@ -687,11 +901,9 @@ async def _proxy_terminal_websocket(
             auth_type = connection.get('auth_type', 'bearer')
             if auth_type == 'bearer':
                 key = normalize_bearer_token(connection.get('key', ''))
-                await upstream.send_str(_json.dumps({'type': 'auth', 'token': key}))
-            elif auth_type == 'session' and is_terminal_orchestrator(connection):
-                await upstream.send_str(_json.dumps({'type': 'auth', 'token': token}))
+                await upstream.send_str(_json.dumps({**ws.state.auth, 'token': key}))
             else:
-                await upstream.send_str(_json.dumps({'type': 'auth', 'token': ''}))
+                await upstream.send_str(_json.dumps({**ws.state.auth, 'token': ''}))
 
             if session_id is not None:
                 await publish_event(
@@ -716,7 +928,8 @@ async def _proxy_terminal_websocket(
                         elif 'text' in msg and msg['text']:
                             await upstream.send_str(msg['text'])
                 except Exception:
-                    pass
+                    with suppress(Exception):
+                        await ws.close(code=1011, reason='Terminal connection interrupted. Reconnecting.')
 
             async def _upstream_to_client():
                 """Forward upstream → client."""
@@ -731,11 +944,11 @@ async def _proxy_terminal_websocket(
                             aiohttp.WSMsgType.ERROR,
                         ):
                             break
-                    if session_id is None:
-                        code = upstream.close_code or 1011
-                        await ws.close(code=1011 if code in (1005, 1006, 1015) else code)
+                    code = upstream.close_code or 1011
+                    await ws.close(code=1011 if code in (1005, 1006, 1015) else code)
                 except Exception:
-                    pass
+                    with suppress(Exception):
+                        await ws.close(code=1011, reason='Terminal connection interrupted. Reconnecting.')
 
             async def _watch_access():
                 try:
@@ -746,6 +959,8 @@ async def _proxy_terminal_websocket(
                             return
                 except Exception:
                     log.exception('Terminal access recheck failed')
+                    with suppress(Exception):
+                        await ws.close(code=1011, reason='Terminal access check unavailable. Reconnecting.')
 
             # End the proxy as soon as any task finishes (e.g. a
             # graceful upstream CLOSE) and cancel the rest, which would
@@ -763,13 +978,10 @@ async def _proxy_terminal_websocket(
                 await asyncio.gather(*tasks, return_exceptions=True)
     except Exception as e:
         log.exception('Terminal WebSocket proxy error: %s', e)
-        if session_id is None:
-            status = getattr(e, 'status', None)
-            code = {401: 4001, 403: 4003, 404: 4004}.get(status, 1011)
-            try:
-                await ws.close(code=code)
-            except Exception:
-                pass
+        status = getattr(e, 'status', getattr(e, 'status_code', None))
+        code = {401: 4001, 403: 4003, 404: 4004}.get(status, 1011)
+        with suppress(Exception):
+            await ws.close(code=code)
     finally:
         await session.close()
         if opened:
@@ -785,3 +997,16 @@ async def _proxy_terminal_websocket(
             await ws.close()
         except Exception:
             pass
+
+
+def browser_context(data):
+    return {'instance_user_id': data.get('instance_user'), 'chat_id': data.get('chat'), 'model_id': data.get('model')}
+
+
+def socket_metadata(ws):
+    auth = getattr(ws.state, 'auth', {})
+    return {
+        'instance_user_id': auth.get('instance_user_id'),
+        'chat_id': auth.get('chat_id'),
+        'model_id': auth.get('model_id'),
+    }

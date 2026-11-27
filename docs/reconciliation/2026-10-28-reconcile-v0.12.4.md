@@ -141,6 +141,12 @@ Gli unici percorsi con "analytics" nel nome che differiscono da upstream sono le
 - Gli eventi NIS2 non registrano body di richiesta/risposta né query string; URI nei log con template di route (niente token webhook, nomi file, path proxy arbitrari).
 - Body disattivati in entrambi gli stream di audit (NIS2 e `AuditLoggingMiddleware` upstream) per tutte le azioni `APP_*` e `CHANNEL_*` (varianti con slash, 2xx/4xx/5xx), più calendar access, interface visibility e workspace search; evento di metadati comunque mantenuto.
 - Claim OIDC consentiti solo `sub`, `mfa`, `auth_time` (limitati), mai claim/gruppi completi o recovery code.
+- **Decisione successiva per v0.13.4 (2026-11-26):** l'utente accetta che i claim
+  OIDC/MFA verificati siano disponibili solo al callback di login; gli eventi
+  successivi non li riportano e non usano una sessione OAuth arbitraria. La
+  correlazione per ID utente e data richiede eventi structured audit abilitati
+  e attribuiti; l'access log contiene email anziché ID utente. Il limite
+  riduce la completezza dell'audit e non costituisce certificazione NIS2.
 - Esclusi i body di chat (`/api/v1/chat/`, `/api/v1/chats`).
 - Test sui canali cifrati con `Relay` reale: update/access/delete/rimozione membri/active invalidano lo stato; nessun contenuto cifrato negli audit.
 

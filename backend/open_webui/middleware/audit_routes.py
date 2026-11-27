@@ -38,6 +38,46 @@ TECHNICAL_EXCEPTIONS.update(
 )
 
 _CATALOG = """\
+GET /api/v1/auths/sessions AUTH_CLIENT_SESSIONS_READ human security
+POST /api/v1/auths/sessions AUTH_CLIENT_SESSION_CREATE human security
+POST /api/v1/auths/sessions/exchange AUTH_CLIENT_SESSION_EXCHANGE protocol security
+POST /api/v1/auths/sessions/refresh AUTH_CLIENT_SESSION_REFRESH protocol security
+POST /api/v1/auths/sessions/requests AUTH_CLIENT_SESSION_REQUEST protocol security
+DELETE /api/v1/auths/sessions/{session_id} AUTH_CLIENT_SESSION_REVOKE human security
+POST /api/v1/auths/sessions/{session_id}/authorize AUTH_CLIENT_SESSION_AUTHORIZE human security
+GET /api/v1/auths/sessions/{session_id}/request AUTH_CLIENT_SESSION_REQUEST_READ human security
+GET /api/v1/automations/models AUTOMATION_MODELS_READ authenticated access
+PATCH /api/v1/chats/{id}/tags CHAT_TAGS_UPDATE authenticated security
+GET /api/v1/chats/{id}/view CHAT_VIEW_READ authenticated access
+POST /api/v1/chats/{id}/view CHAT_VIEW_UPDATE authenticated security
+GET /api/v1/folders/{id}/automations FOLDER_AUTOMATIONS_READ authenticated access
+PATCH /api/v1/folders/{id}/chats/{chat_id}/status FOLDER_CHAT_STATUS_UPDATE authenticated security
+GET /api/v1/folders/{id}/tags FOLDER_TAGS_READ authenticated access
+GET /api/v1/folders/{id}/users FOLDER_USERS_READ authenticated security
+GET /api/v1/images/connections/models IMAGE_CONNECTION_MODELS_READ admin security
+POST /api/v1/images/connections/verify CONFIG_IMAGES_VERIFY admin security
+POST /api/v1/knowledge/external/source/stores KNOWLEDGE_EXTERNAL_STORES_READ authenticated security
+POST /api/v1/terminals/templates TERMINAL_TEMPLATE_CREATE authenticated security
+GET /api/v1/terminals/templates/connections TERMINAL_TEMPLATE_CONNECTIONS_READ authenticated security
+GET /api/v1/terminals/templates/connections/{connection_id}/status TERMINAL_TEMPLATE_CONNECTION_STATUS_READ authenticated security
+DELETE /api/v1/terminals/templates/{terminal_id} TERMINAL_TEMPLATE_DELETE authenticated security
+GET /api/v1/terminals/templates/{terminal_id} TERMINAL_TEMPLATE_READ authenticated security
+PATCH /api/v1/terminals/templates/{terminal_id} TERMINAL_TEMPLATE_UPDATE authenticated security
+GET /api/v1/terminals/templates/{terminal_id}/access TERMINAL_TEMPLATE_ACCESS_READ authenticated security
+POST /api/v1/terminals/templates/{terminal_id}/access TERMINAL_TEMPLATE_ACCESS_UPDATE authenticated security
+DELETE /api/v1/terminals/templates/{terminal_id}/instance TERMINAL_TEMPLATE_INSTANCE_DELETE authenticated security
+GET /api/v1/terminals/templates/{terminal_id}/instance TERMINAL_TEMPLATE_INSTANCE_READ authenticated security
+GET /api/v1/terminals/templates/{terminal_id}/instances TERMINAL_TEMPLATE_INSTANCES_READ authenticated security
+POST /api/v1/terminals/templates/{terminal_id}/reset TERMINAL_TEMPLATE_RESET authenticated security
+POST /api/v1/terminals/templates/{terminal_id}/restart TERMINAL_TEMPLATE_RESTART authenticated security
+POST /api/v1/terminals/templates/{terminal_id}/start TERMINAL_TEMPLATE_START authenticated security
+POST /api/v1/terminals/templates/{terminal_id}/stop TERMINAL_TEMPLATE_STOP authenticated security
+GET /api/v1/videos/config CONFIG_VIDEOS_READ admin security
+POST /api/v1/videos/config/update CONFIG_VIDEOS_UPDATE admin security
+GET /api/v1/videos/connections/models VIDEO_CONNECTION_MODELS_READ admin security
+POST /api/v1/videos/connections/verify CONFIG_VIDEOS_VERIFY admin security
+POST /api/v1/videos/generations VIDEO_GENERATE authenticated security
+GET /api/v1/videos/models VIDEO_MODELS_READ authenticated access
 POST /api/tasks/chat/{chat_id:path}/resume CHAT_TASK_RESUME authenticated security
 GET /api/v1/automations/{id}/runs/{run_id} AUTOMATION_RUN_READ authenticated access
 GET /api/v1/comments/ COMMENT_LIST_READ authenticated access
@@ -56,13 +96,13 @@ GET /api/v1/notifications/inbox NOTIFICATION_INBOX_READ authenticated access
 GET /api/v1/notifications/inbox/count NOTIFICATION_INBOX_COUNT authenticated access
 POST /api/v1/notifications/inbox/open NOTIFICATION_INBOX_OPEN authenticated security
 PATCH /api/v1/notifications/inbox/{id} NOTIFICATION_INBOX_UPDATE authenticated security
-DELETE /api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path} TERMINAL_BROWSER_DELETE protocol security
-GET /api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path} TERMINAL_BROWSER_READ protocol access
-HEAD /api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path} TERMINAL_BROWSER_READ protocol access
-OPTIONS /api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path} TERMINAL_BROWSER_OPTIONS protocol access
-PATCH /api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path} TERMINAL_BROWSER_WRITE protocol security
-POST /api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path} TERMINAL_BROWSER_WRITE protocol security
-PUT /api/v1/terminals/{server_id}/browser/view/{sid}/{ticket}/{path:path} TERMINAL_BROWSER_WRITE protocol security
+DELETE /api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_DELETE protocol security
+GET /api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_READ protocol access
+HEAD /api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_READ protocol access
+OPTIONS /api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_OPTIONS protocol access
+PATCH /api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_WRITE protocol security
+POST /api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_WRITE protocol security
+PUT /api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_WRITE protocol security
 POST /api/v1/tools/id/{id}/mcp/app/rpc TOOL_MCP_APP_RPC authenticated security
 POST /api/v1/tools/id/{id}/toggle TOOL_TOGGLE authenticated security
 GET /api/changelog SYSTEM_CHANGELOG_READ public access
@@ -271,9 +311,6 @@ POST /api/v1/configs/subagents CONFIG_SUBAGENTS admin access
 POST /api/v1/configs/suggestions CONFIG_SUGGESTIONS admin access
 GET /api/v1/configs/terminal_servers CONFIG_TERMINAL_SERVERS_READ admin security
 POST /api/v1/configs/terminal_servers CONFIG_TERMINAL_SERVERS admin security
-POST /api/v1/configs/terminal_servers/lifecycle CONFIG_TERMINAL_SERVERS_LIFECYCLE admin security
-POST /api/v1/configs/terminal_servers/policy CONFIG_TERMINAL_SERVERS_POLICY admin security
-POST /api/v1/configs/terminal_servers/refresh CONFIG_TERMINAL_SERVERS_REFRESH admin security
 POST /api/v1/configs/terminal_servers/verify CONFIG_TERMINAL_SERVERS_VERIFY admin security
 GET /api/v1/configs/tool_servers CONFIG_TOOL_SERVERS_READ admin security
 POST /api/v1/configs/tool_servers CONFIG_TOOL_SERVERS admin security
@@ -360,7 +397,6 @@ POST /api/v1/images/config/update CONFIG_IMAGES admin security
 POST /api/v1/images/edit IMAGE_EDIT authenticated security
 POST /api/v1/images/generations IMAGE_GENERATE authenticated security
 GET /api/v1/images/models IMAGE_MODELS_READ authenticated access
-POST /api/v1/images/verify CONFIG_IMAGES_VERIFY admin security
 GET /api/v1/knowledge/ KNOWLEDGE_LIST_READ authenticated access
 POST /api/v1/knowledge/create KNOWLEDGE_CREATE authenticated access
 GET /api/v1/knowledge/external/connections KNOWLEDGE_EXTERNAL_CONNECTION_LIST admin access
@@ -699,17 +735,19 @@ _MATCHERS = [
 
 
 def match_route_policy(method: str, path: str) -> RoutePolicy | None:
-    path = path.rstrip('/') or '/'
+    normalized = path.rstrip('/') or '/'
     return next(
-        (policy for verb, _, pattern, policy in _MATCHERS if verb == method.upper() and pattern.fullmatch(path)),
+        (policy for verb, _, pattern, policy in _MATCHERS
+         if verb == method.upper() and (pattern.fullmatch(path) or pattern.fullmatch(normalized))),
         None,
     )
 
 
 def audit_route_template(method: str, path: str) -> str:
     """Never put embedded credentials or arbitrary proxy paths in an audit URI."""
-    path = path.rstrip('/') or '/'
+    normalized = path.rstrip('/') or '/'
     return next(
-        (template for verb, template, pattern, _ in _MATCHERS if verb == method.upper() and pattern.fullmatch(path)),
+        (template for verb, template, pattern, _ in _MATCHERS
+         if verb == method.upper() and (pattern.fullmatch(path) or pattern.fullmatch(normalized))),
         '[unmatched]',
     )

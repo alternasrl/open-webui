@@ -343,3 +343,20 @@ main-checkout access. No v0.13.4 work, publication or deployment is authorized b
 On 2026-11-26, the coordinator relayed explicit user go-ahead for v0.13.4 following merge
 `f6d77b3b6c24a814e419bfe9d9f2ced0aa937a13`. This does not authorize v0.13.5, publication,
 or deployment.
+
+### User decisions for the v0.13.4 gate
+
+On 2026-11-26 the user chose fail-closed preview access for JWTs without `sid`
+when Redis is unavailable, rather than a new persistent revocation table.
+The same constraint applies at issuance and subsequent use. An issuer without
+the `jti` or expiry needed by logout revocation is also rejected.
+
+The user accepted reduced OIDC/MFA audit continuity: verified provider
+assurance is recorded on the login callback only, not copied into subsequent
+events; no session-claim transport and no arbitrary OAuth-session fallback.
+Subsequent events are to be correlated by user identity and time. Structured
+audit entries contain user IDs where an actor was established; correlation
+depends on structured audit being enabled and on those entries being present.
+The access log uses email, not user ID, so it alone does not provide that
+ID-based correlation. This is a documented limitation, not a NIS2 compliance
+certification.
