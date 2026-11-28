@@ -246,12 +246,17 @@ def test_model_overview_retains_feedback_and_tags(api, monkeypatch):
     clock = Mock(wraps=analytics.datetime)
     clock.now.return_value = analytics.datetime(2026, 10, 28, 12)
     monkeypatch.setattr(analytics, 'datetime', clock)
-    ids = AsyncMock(return_value=['chat'])
+    ids = AsyncMock(return_value=['chat-a', 'chat-b'])
     feedback = AsyncMock(return_value=[SimpleNamespace(date='2026-10-28', won=3, lost=1)])
-    metas = AsyncMock(return_value=[{'tags': ['common', 'other']}, {'tags': ['common']}])
+    tags = AsyncMock(
+        return_value={
+            'chat-a': [{'id': 'common'}, {'id': 'other'}],
+            'chat-b': [{'id': 'common'}],
+        }
+    )
     monkeypatch.setattr(analytics.ChatMessages, 'get_chat_ids_by_model_id', ids)
     monkeypatch.setattr(analytics.Feedbacks, 'get_model_feedback_counts_by_day', feedback)
-    monkeypatch.setattr(analytics.Chats, 'get_chat_metas_by_chat_ids', metas)
+    monkeypatch.setattr(analytics.Tags, 'get_tags_by_resources', tags)
     response = api.client.get(PREFIX + '/models/provider/model/overview?days=0')
     assert response.status_code == 200
     assert response.json() == {
@@ -262,4 +267,4 @@ def test_model_overview_retains_feedback_and_tags(api, monkeypatch):
         model_id='provider/model', start_date=None, end_date=None, skip=0, limit=10000, db=api.db
     )
     feedback.assert_awaited_once_with(model_id='provider/model', start_date=None, db=api.db)
-    metas.assert_awaited_once_with(['chat'], include_archived=True, db=api.db)
+    tags.assert_awaited_once_with('chat', ['chat-a', 'chat-b'], db=api.db)

@@ -449,7 +449,7 @@ def test_upstream_password_redaction_is_preserved():
     [
         '/api/v1/skills/create',
         '/api/v1/files/file/content',
-        '/api/v1/terminals/server/chats/chat/path',
+        '/api/v1/machines/server/chats/chat/path',
         '/api/v1/skills/id/skill/update',
         '/api/v1/skills/id/skill',
         '/api/v1/functions/id/function',
@@ -502,9 +502,11 @@ def test_oauth_callback_sanitizes_state_and_evicts_after_save(
     from open_webui.utils import oauth
 
     user, credential = identity
-    user.oauth = {'provider': {
-        'sub': fallback_sub if valid_sub and fallback_sub not in {None, 'missing-sub'} else 'identity\n|injected'
-    }}
+    user.oauth = {
+        'provider': {
+            'sub': fallback_sub if valid_sub and fallback_sub not in {None, 'missing-sub'} else 'identity\n|injected'
+        }
+    }
     config = SimpleNamespace(
         ENABLE_OAUTH=True,
         OAUTH_EMAIL_CLAIM='email',
@@ -526,23 +528,27 @@ def test_oauth_callback_sanitizes_state_and_evicts_after_save(
     token = {
         'access_token': 'provider-access-secret',
         'id_token': auth.create_token({'sub': 'identity\n|injected', 'amr': ['pwd', 'otp']}),
-        'userinfo': (UserInfo if verified else dict)({
-            'sub': 'identity\n|injected' if valid_sub else '',
-            'email': user.email,
-            'name': 'Alice',
-            'amr': ['pwd', 'otp'],
-            'password': 'userinfo-secret',
-        }),
+        'userinfo': (UserInfo if verified else dict)(
+            {
+                'sub': 'identity\n|injected' if valid_sub else '',
+                'email': user.email,
+                'name': 'Alice',
+                'amr': ['pwd', 'otp'],
+                'password': 'userinfo-secret',
+            }
+        ),
     }
     if valid_sub and fallback_sub is not None:
         del token['userinfo']['email']
     fallback = {'sub': fallback_sub, 'email': user.email, 'name': 'Alice'}
     if fallback_sub == 'missing-sub':
         del fallback['sub']
-    manager._clients = {'provider': SimpleNamespace(
-        authorize_access_token=AsyncMock(return_value=token),
-        userinfo=AsyncMock(return_value=fallback),
-    )}
+    manager._clients = {
+        'provider': SimpleNamespace(
+            authorize_access_token=AsyncMock(return_value=token),
+            userinfo=AsyncMock(return_value=fallback),
+        )
+    }
     monkeypatch.setattr(manager, 'update_user_role_from_oauth', AsyncMock(return_value=user))
 
     async def save(**kwargs):
@@ -599,8 +605,11 @@ def test_authlib_token_response_marks_only_validated_id_tokens(case, monkeypatch
 
     key = b'synthetic-key-for-tests-only-32bytes'
     client = OAuth().register(
-        'provider', client_id='client', client_secret='secret',
-        issuer='https://issuer.invalid', id_token_signing_alg_values_supported=['HS256'],
+        'provider',
+        client_id='client',
+        client_secret='secret',
+        issuer='https://issuer.invalid',
+        id_token_signing_alg_values_supported=['HS256'],
     )
     jwk = base64.urlsafe_b64encode(key).rstrip(b'=').decode()
     monkeypatch.setattr(client, 'fetch_jwk_set', AsyncMock(return_value={'keys': [{'kty': 'oct', 'k': jwk}]}))
@@ -610,13 +619,28 @@ def test_authlib_token_response_marks_only_validated_id_tokens(case, monkeypatch
     now = int(time.time())
     signed_key = b'wrong-synthetic-key-for-tests-only-32bytes' if case == 'bad_signature' else key
     token = jwt.encode(
-        {'iss': 'https://issuer.invalid', 'sub': 'subject', 'aud': 'client',
-         'exp': now + 300, 'iat': now, 'nonce': 'expected'},
-        signed_key, algorithm='HS256',
+        {
+            'iss': 'https://issuer.invalid',
+            'sub': 'subject',
+            'aud': 'client',
+            'exp': now + 300,
+            'iat': now,
+            'nonce': 'expected',
+        },
+        signed_key,
+        algorithm='HS256',
     )
-    monkeypatch.setattr(client, 'fetch_access_token', AsyncMock(return_value={
-        'access_token': 'opaque', 'id_token': token, 'userinfo': {'sub': 'unverified'},
-    }))
+    monkeypatch.setattr(
+        client,
+        'fetch_access_token',
+        AsyncMock(
+            return_value={
+                'access_token': 'opaque',
+                'id_token': token,
+                'userinfo': {'sub': 'unverified'},
+            }
+        ),
+    )
     req = request('/oauth/provider/login/callback')
     req.scope['query_string'] = b'code=synthetic&state=state'
     req.scope['session'] = {}
@@ -829,6 +853,7 @@ def test_oauth_client_callback_audits_provider_authorization(result, identity, m
     from starlette.middleware.sessions import SessionMiddleware
 
     main = importlib.import_module('open_webui.main')
+    monkeypatch.setattr(logging.getLogger('httpx2'), 'disabled', True)
     user, _ = identity
     published = []
 

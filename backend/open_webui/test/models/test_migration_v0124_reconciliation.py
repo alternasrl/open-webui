@@ -1,4 +1,4 @@
-"""Upgrade of disposable SQLite databases onto the v0.12.4 merged Alembic head."""
+"""Upgrade disposable SQLite databases onto the v0.13.5 merged Alembic head."""
 
 import os
 import subprocess
@@ -166,7 +166,7 @@ def test_single_merge_head_joins_upstream_and_fork_heads():
     assert len(heads) == 1
     assert set(scripts.get_revision('3a9d5e7c1b42').down_revision) == {UPSTREAM_HEAD, FORK_HEAD}
     assert set(scripts.get_revision('5b7c9e2f4a61').down_revision) == {'3a9d5e7c1b42', 'e42c8f710a36'}
-    assert set(scripts.get_revision(heads[0]).down_revision) == {'5b7c9e2f4a61', '9f6c2a8d1b43'}
+    assert set(scripts.get_revision(heads[0]).down_revision) == {'5e7a2c9d4b13', '7d1e8a4c923b'}
 
 
 def test_empty_database_upgrades_to_single_head(tmp_path):

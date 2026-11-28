@@ -565,10 +565,10 @@ def _compile_action_rules() -> list[tuple[re.Pattern, Optional[str], str]]:
         (rf'^/api/v1/groups/id/{_ID}/members$', 'GET', 'GROUP_MEMBERS_READ'),
         (rf'^/api/v1/tools/id/{_ID}/specs$', 'GET', 'TOOL_SPECS_READ'),
         (r'^/api/v1/evaluations/leaderboard/.+/history$', 'GET', 'EVALUATION_LEADERBOARD_HISTORY_READ'),
-        (rf'^/api/v1/terminals/{_ID}/chats/{_ID}/.+$', 'DELETE', 'TERMINAL_CHAT_PROXY_DELETE'),
-        (rf'^/api/v1/terminals/{_ID}/chats/{_ID}/.+$', 'POST', 'TERMINAL_CHAT_PROXY_WRITE'),
-        (rf'^/api/v1/terminals/{_ID}/chats/{_ID}/.+$', 'PUT', 'TERMINAL_CHAT_PROXY_WRITE'),
-        (rf'^/api/v1/terminals/{_ID}/chats/{_ID}/.+$', 'PATCH', 'TERMINAL_CHAT_PROXY_WRITE'),
+        (rf'^/api/v1/machines/{_ID}/chats/{_ID}/.+$', 'DELETE', 'TERMINAL_CHAT_PROXY_DELETE'),
+        (rf'^/api/v1/machines/{_ID}/chats/{_ID}/.+$', 'POST', 'TERMINAL_CHAT_PROXY_WRITE'),
+        (rf'^/api/v1/machines/{_ID}/chats/{_ID}/.+$', 'PUT', 'TERMINAL_CHAT_PROXY_WRITE'),
+        (rf'^/api/v1/machines/{_ID}/chats/{_ID}/.+$', 'PATCH', 'TERMINAL_CHAT_PROXY_WRITE'),
         # ── Catch-all for remaining API write operations ─────────────────
         # These catch any unmatched POST/PUT/PATCH/DELETE on /api/ paths
         (rf'^/api/', 'DELETE', 'DELETE_OTHER'),
@@ -814,7 +814,7 @@ def _compile_object_id_patterns() -> list[tuple[re.Pattern, str]]:
         (rf'/groups/id/{_ID}', 'group'),
         (rf'/users/{_ID}/sessions/revoke$', 'user'),
         (rf'/models/model/history/{_ID}$', 'model_history'),
-        (rf'/terminals/[^/]+/chats/{_ID}/', 'terminal_chat'),
+        (rf'/machines/[^/]+/chats/{_ID}/', 'terminal_chat'),
         (rf'/analytics/sessions/{_ID}', 'chat'),
         (rf'/users/{_ID}/api_key(?:/rotate)?$', 'user'),
         (rf'/users/{_ID}/update', 'user'),
@@ -898,17 +898,21 @@ def _extract_event_object_ref(
     those IDs in the object reference without logging request payloads or
     exported content.
     """
-    if re.match(r'^/api/v1/terminals/[^/]+/browser/view/', path):
+    if re.match(r'^/api/v1/machines/[^/]+/browser/view/', path):
         return None, None
 
     if method == 'DELETE':
         match = re.fullmatch(r'/api/v1/auths/sessions/([^/]+)/?', path)
         if match:
             return 'auth_session', _sanitize_audit_object_id(match.group(1)[:200])
-    if '{terminal_id}' in audit_route_template(method, path):
-        match = re.match(r'^/api/v1/terminals/templates/([^/]+)(?:/|$)', path)
+    if audit_route_template(method, path).startswith('/api/v1/machines/templates/{machine_id}'):
+        match = re.match(r'^/api/v1/machines/templates/([^/]+)(?:/|$)', path)
         if match:
             return 'terminal_template', _sanitize_audit_object_id(match.group(1)[:200])
+    if audit_route_template(method, path).startswith('/api/v1/machines/managed/{machine_id}'):
+        match = re.match(r'^/api/v1/machines/managed/([^/]+)(?:/|$)', path)
+        if match:
+            return 'machine', _sanitize_audit_object_id(match.group(1)[:200])
 
     if method == 'GET' and path == '/api/v1/models/export' and query_params is not None:
         raw_ids = query_params.getlist('ids') if hasattr(query_params, 'getlist') else []
@@ -1260,7 +1264,7 @@ def log_terminal_browser_handshake(user, server_id: str, status_code: int, heade
     logging.getLogger('open_webui.access').warning(
         f'email={email} | session_id=- | correlation_id={correlation_id} | oidc_sub=- | mfa=- | role={role} | '
         f'action=TERMINAL_BROWSER_WS | outcome={outcome} | nis2=Y | object=terminal:{server_id} | '
-        f'ua=- | - - "WEBSOCKET /api/v1/terminals/{{server_id}}/browser/view/{{sid}}/{{ticket}}/{{kind}}" '
+        f'ua=- | - - "WEBSOCKET /api/v1/machines/{{server_id}}/browser/view/{{sid}}/{{ticket}}/{{kind}}" '
         f'{status_code}'
     )
 

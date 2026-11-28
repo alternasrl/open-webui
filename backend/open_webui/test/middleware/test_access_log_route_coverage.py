@@ -36,13 +36,13 @@ def test_route_coverage_report_has_no_issues():
 
 
 def test_terminal_browser_websocket_is_mounted_on_audited_handler():
-    from open_webui.routers.terminals import browser_ws
+    from open_webui.routers.machines import browser_ws
 
     routes = [
         route
         for route in app.routes
         if isinstance(route, APIWebSocketRoute)
-        and route.path == '/api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{kind}'
+        and route.path == '/api/v1/machines/{server_id}/browser/view/{sid}/{browser_token}/{kind}'
     ]
     assert len(routes) == 1
     assert routes[0].endpoint is browser_ws

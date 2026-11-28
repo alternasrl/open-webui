@@ -31,7 +31,7 @@ def test_oauth_retries_401_only_after_token_rotation(rotated, status, tokens):
         current = 'Bearer old'
         seen = []
 
-        async def headers():
+        async def headers(*, refresh=False):
             return {'Authorization': current}
 
         async def handle(request):

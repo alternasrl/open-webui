@@ -50,6 +50,7 @@ GET /api/v1/automations/models AUTOMATION_MODELS_READ authenticated access
 PATCH /api/v1/chats/{id}/tags CHAT_TAGS_UPDATE authenticated security
 GET /api/v1/chats/{id}/view CHAT_VIEW_READ authenticated access
 POST /api/v1/chats/{id}/view CHAT_VIEW_UPDATE authenticated security
+GET /api/v1/chats/{id}/children CHAT_CHILDREN_READ authenticated access
 GET /api/v1/folders/{id}/automations FOLDER_AUTOMATIONS_READ authenticated access
 PATCH /api/v1/folders/{id}/chats/{chat_id}/status FOLDER_CHAT_STATUS_UPDATE authenticated security
 GET /api/v1/folders/{id}/tags FOLDER_TAGS_READ authenticated access
@@ -57,21 +58,33 @@ GET /api/v1/folders/{id}/users FOLDER_USERS_READ authenticated security
 GET /api/v1/images/connections/models IMAGE_CONNECTION_MODELS_READ admin security
 POST /api/v1/images/connections/verify CONFIG_IMAGES_VERIFY admin security
 POST /api/v1/knowledge/external/source/stores KNOWLEDGE_EXTERNAL_STORES_READ authenticated security
-POST /api/v1/terminals/templates TERMINAL_TEMPLATE_CREATE authenticated security
-GET /api/v1/terminals/templates/connections TERMINAL_TEMPLATE_CONNECTIONS_READ authenticated security
-GET /api/v1/terminals/templates/connections/{connection_id}/status TERMINAL_TEMPLATE_CONNECTION_STATUS_READ authenticated security
-DELETE /api/v1/terminals/templates/{terminal_id} TERMINAL_TEMPLATE_DELETE authenticated security
-GET /api/v1/terminals/templates/{terminal_id} TERMINAL_TEMPLATE_READ authenticated security
-PATCH /api/v1/terminals/templates/{terminal_id} TERMINAL_TEMPLATE_UPDATE authenticated security
-GET /api/v1/terminals/templates/{terminal_id}/access TERMINAL_TEMPLATE_ACCESS_READ authenticated security
-POST /api/v1/terminals/templates/{terminal_id}/access TERMINAL_TEMPLATE_ACCESS_UPDATE authenticated security
-DELETE /api/v1/terminals/templates/{terminal_id}/instance TERMINAL_TEMPLATE_INSTANCE_DELETE authenticated security
-GET /api/v1/terminals/templates/{terminal_id}/instance TERMINAL_TEMPLATE_INSTANCE_READ authenticated security
-GET /api/v1/terminals/templates/{terminal_id}/instances TERMINAL_TEMPLATE_INSTANCES_READ authenticated security
-POST /api/v1/terminals/templates/{terminal_id}/reset TERMINAL_TEMPLATE_RESET authenticated security
-POST /api/v1/terminals/templates/{terminal_id}/restart TERMINAL_TEMPLATE_RESTART authenticated security
-POST /api/v1/terminals/templates/{terminal_id}/start TERMINAL_TEMPLATE_START authenticated security
-POST /api/v1/terminals/templates/{terminal_id}/stop TERMINAL_TEMPLATE_STOP authenticated security
+POST /api/v1/machines/templates TERMINAL_TEMPLATE_CREATE authenticated security
+GET /api/v1/machines/templates/connections TERMINAL_TEMPLATE_CONNECTIONS_READ authenticated security
+GET /api/v1/machines/templates/connections/{connection_id}/status TERMINAL_TEMPLATE_CONNECTION_STATUS_READ authenticated security
+DELETE /api/v1/machines/templates/{machine_id} TERMINAL_TEMPLATE_DELETE authenticated security
+GET /api/v1/machines/templates/{machine_id} TERMINAL_TEMPLATE_READ authenticated security
+PATCH /api/v1/machines/templates/{machine_id} TERMINAL_TEMPLATE_UPDATE authenticated security
+GET /api/v1/machines/templates/{machine_id}/access TERMINAL_TEMPLATE_ACCESS_READ authenticated security
+POST /api/v1/machines/templates/{machine_id}/access TERMINAL_TEMPLATE_ACCESS_UPDATE authenticated security
+DELETE /api/v1/machines/templates/{machine_id}/instance TERMINAL_TEMPLATE_INSTANCE_DELETE authenticated security
+GET /api/v1/machines/templates/{machine_id}/instance TERMINAL_TEMPLATE_INSTANCE_READ authenticated security
+GET /api/v1/machines/templates/{machine_id}/instances TERMINAL_TEMPLATE_INSTANCES_READ authenticated security
+POST /api/v1/machines/templates/{machine_id}/reset TERMINAL_TEMPLATE_RESET authenticated security
+POST /api/v1/machines/templates/{machine_id}/restart TERMINAL_TEMPLATE_RESTART authenticated security
+POST /api/v1/machines/templates/{machine_id}/start TERMINAL_TEMPLATE_START authenticated security
+POST /api/v1/machines/templates/{machine_id}/stop TERMINAL_TEMPLATE_STOP authenticated security
+POST /api/v1/machines/ssh/keypair MACHINE_SSH_KEYPAIR admin security
+POST /api/v1/machines/ssh/probe MACHINE_SSH_PROBE admin security
+POST /api/v1/machines/ssh/authorize MACHINE_SSH_AUTHORIZE admin security
+POST /api/v1/machines/ssh MACHINE_SSH_CREATE admin security
+GET /api/v1/machines/local MACHINE_LOCAL_READ admin security
+POST /api/v1/machines/local MACHINE_LOCAL_CREATE admin security
+POST /api/v1/machines/managed/{machine_id}/upgrade MACHINE_UPGRADE admin security
+POST /api/v1/machines/managed/{machine_id}/install MACHINE_INSTALL admin security
+POST /api/v1/machines/managed/{machine_id}/configure MACHINE_CONFIGURE admin security
+POST /api/v1/machines/managed/{machine_id}/restart MACHINE_RESTART admin security
+GET /api/v1/machines/managed/{machine_id}/logs MACHINE_LOGS_READ admin security
+DELETE /api/v1/machines/managed/{machine_id} MACHINE_DELETE admin security
 GET /api/v1/videos/config CONFIG_VIDEOS_READ admin security
 POST /api/v1/videos/config/update CONFIG_VIDEOS_UPDATE admin security
 GET /api/v1/videos/connections/models VIDEO_CONNECTION_MODELS_READ admin security
@@ -80,6 +93,8 @@ POST /api/v1/videos/generations VIDEO_GENERATE authenticated security
 GET /api/v1/videos/models VIDEO_MODELS_READ authenticated access
 POST /api/tasks/chat/{chat_id:path}/resume CHAT_TASK_RESUME authenticated security
 GET /api/v1/automations/{id}/runs/{run_id} AUTOMATION_RUN_READ authenticated access
+GET /api/v1/automations/hooks/{id}/{token} AUTOMATION_WEBHOOK_TRIGGER protocol security
+POST /api/v1/automations/hooks/{id}/{token} AUTOMATION_WEBHOOK_TRIGGER protocol security
 GET /api/v1/comments/ COMMENT_LIST_READ authenticated access
 POST /api/v1/comments/ COMMENT_CREATE authenticated security
 GET /api/v1/comments/context COMMENT_CONTEXT_READ authenticated access
@@ -96,13 +111,13 @@ GET /api/v1/notifications/inbox NOTIFICATION_INBOX_READ authenticated access
 GET /api/v1/notifications/inbox/count NOTIFICATION_INBOX_COUNT authenticated access
 POST /api/v1/notifications/inbox/open NOTIFICATION_INBOX_OPEN authenticated security
 PATCH /api/v1/notifications/inbox/{id} NOTIFICATION_INBOX_UPDATE authenticated security
-DELETE /api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_DELETE protocol security
-GET /api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_READ protocol access
-HEAD /api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_READ protocol access
-OPTIONS /api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_OPTIONS protocol access
-PATCH /api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_WRITE protocol security
-POST /api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_WRITE protocol security
-PUT /api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_WRITE protocol security
+DELETE /api/v1/machines/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_DELETE protocol security
+GET /api/v1/machines/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_READ protocol access
+HEAD /api/v1/machines/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_READ protocol access
+OPTIONS /api/v1/machines/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_OPTIONS protocol access
+PATCH /api/v1/machines/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_WRITE protocol security
+POST /api/v1/machines/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_WRITE protocol security
+PUT /api/v1/machines/{server_id}/browser/view/{sid}/{browser_token}/{path:path} TERMINAL_BROWSER_WRITE protocol security
 POST /api/v1/tools/id/{id}/mcp/app/rpc TOOL_MCP_APP_RPC authenticated security
 POST /api/v1/tools/id/{id}/toggle TOOL_TOGGLE authenticated security
 GET /api/changelog SYSTEM_CHANGELOG_READ public access
@@ -186,6 +201,8 @@ POST /api/v1/auths/update/timezone AUTH_TIMEZONE_UPDATE authenticated access
 POST /api/v1/automations/create RESOURCE_CREATE_AUTOMATION authenticated security
 GET /api/v1/automations/list AUTOMATION_LIST_READ authenticated access
 GET /api/v1/automations/{id} AUTOMATION_READ authenticated access
+POST /api/v1/automations/{id}/access/update ACCESS_AUTOMATION_UPDATE authenticated security
+POST /api/v1/automations/{id}/token/regenerate AUTOMATION_TOKEN_REGENERATE authenticated security
 DELETE /api/v1/automations/{id}/delete RESOURCE_DELETE_AUTOMATION authenticated security
 POST /api/v1/automations/{id}/run RESOURCE_RUN_AUTOMATION authenticated security
 GET /api/v1/automations/{id}/runs RESOURCE_VIEW_AUTOMATION_RUNS authenticated access
@@ -309,15 +326,15 @@ POST /api/v1/configs/oauth/clients/register CONFIG_OAUTH_CLIENT admin security
 GET /api/v1/configs/subagents CONFIG_SUBAGENTS_READ admin security
 POST /api/v1/configs/subagents CONFIG_SUBAGENTS admin access
 POST /api/v1/configs/suggestions CONFIG_SUGGESTIONS admin access
-GET /api/v1/configs/terminal_servers CONFIG_TERMINAL_SERVERS_READ admin security
-POST /api/v1/configs/terminal_servers CONFIG_TERMINAL_SERVERS admin security
-POST /api/v1/configs/terminal_servers/verify CONFIG_TERMINAL_SERVERS_VERIFY admin security
+GET /api/v1/configs/machines CONFIG_MACHINES_READ admin security
+POST /api/v1/configs/machines CONFIG_MACHINES_UPDATE admin security
+POST /api/v1/configs/machines/verify CONFIG_MACHINES_VERIFY admin security
+GET /api/v1/configs/router_models CONFIG_ROUTER_MODELS_READ admin security
+POST /api/v1/configs/router_models CONFIG_ROUTER_MODELS_UPDATE admin security
 GET /api/v1/configs/tool_servers CONFIG_TOOL_SERVERS_READ admin security
 POST /api/v1/configs/tool_servers CONFIG_TOOL_SERVERS admin security
 POST /api/v1/configs/tool_servers/verify CONFIG_TOOL_SERVERS_VERIFY admin security
 POST /api/v1/embeddings OLLAMA_EMBEDDINGS authenticated access
-GET /api/v1/evaluations/config CONFIG_EVALUATIONS_READ admin security
-POST /api/v1/evaluations/config CONFIG_EVALUATIONS admin security
 POST /api/v1/evaluations/feedback EVAL_CREATE_FEEDBACK authenticated access
 DELETE /api/v1/evaluations/feedback/{id} EVAL_DELETE_FEEDBACK authenticated access
 GET /api/v1/evaluations/feedback/{id} EVAL_FEEDBACK_READ authenticated access
@@ -349,12 +366,17 @@ GET /api/v1/files/{id}/process/status FILE_PROCESS_STATUS_READ authenticated acc
 POST /api/v1/files/{id}/rename FILE_RENAME authenticated access
 GET /api/v1/folders/ FOLDER_LIST_READ authenticated access
 POST /api/v1/folders/ FOLDER_CREATE authenticated access
+GET /api/v1/folders/active FOLDER_ACTIVE_READ authenticated access
 GET /api/v1/folders/shared FOLDER_SHARED_READ authenticated access
 DELETE /api/v1/folders/{id} FOLDER_DELETE authenticated access
 GET /api/v1/folders/{id} FOLDER_ACCESS_READ authenticated access
 POST /api/v1/folders/{id}/access/update ACCESS_FOLDER_UPDATE authenticated security
 POST /api/v1/folders/{id}/read FOLDER_READ authenticated access
 GET /api/v1/folders/{id}/shared/chats FOLDER_SHARED_CHATS_READ authenticated access
+GET /api/v1/folders/{id}/notes FOLDER_NOTES_READ authenticated access
+PATCH /api/v1/folders/{id}/chats/{chat_id}/priority FOLDER_CHAT_PRIORITY_UPDATE authenticated security
+GET /api/v1/folders/{id}/view FOLDER_VIEW_READ authenticated access
+POST /api/v1/folders/{id}/view FOLDER_VIEW_UPDATE authenticated access
 POST /api/v1/folders/{id}/update FOLDER_UPDATE authenticated access
 POST /api/v1/folders/{id}/update/expanded FOLDER_EXPANDED_UPDATE authenticated security
 POST /api/v1/folders/{id}/update/parent FOLDER_MOVE authenticated access
@@ -473,6 +495,12 @@ GET /api/v1/notes/pinned NOTE_PINNED_LIST_READ authenticated access
 GET /api/v1/notes/search NOTE_SEARCH authenticated access
 GET /api/v1/notes/{id} NOTE_READ authenticated access
 POST /api/v1/notes/{id}/access/update ACCESS_NOTE_UPDATE authenticated security
+GET /api/v1/notes/tags NOTE_TAGS_READ authenticated access
+GET /api/v1/notes/{id}/tags NOTE_TAGS_READ authenticated access
+POST /api/v1/notes/{id}/tags NOTE_TAG_ADD authenticated access
+DELETE /api/v1/notes/{id}/tags NOTE_TAG_DELETE authenticated access
+PATCH /api/v1/notes/{id}/tags NOTE_TAG_UPDATE authenticated access
+POST /api/v1/notes/{id}/folder NOTE_FOLDER_UPDATE authenticated access
 GET /api/v1/notes/{id}/chat NOTE_CHAT_READ authenticated access
 POST /api/v1/notes/{id}/chat NOTE_CHAT authenticated access
 GET /api/v1/notes/{id}/chats NOTE_CHATS_READ authenticated access
@@ -573,17 +601,17 @@ POST /api/v1/tasks/moa/completions TASK_MOA_GENERATE authenticated access
 POST /api/v1/tasks/queries/completions TASK_QUERY_GENERATE authenticated access
 POST /api/v1/tasks/tags/completions TASK_TAGS_GENERATE authenticated access
 POST /api/v1/tasks/title/completions TASK_TITLE_GENERATE authenticated access
-GET /api/v1/terminals/ TERMINAL_LIST_READ authenticated access
-DELETE /api/v1/terminals/{server_id}/chats/{chat_id}/{path:path} TERMINAL_CHAT_PROXY_DELETE authenticated security
-GET /api/v1/terminals/{server_id}/chats/{chat_id}/{path:path} TERMINAL_CHAT_PROXY_READ authenticated access
-PATCH /api/v1/terminals/{server_id}/chats/{chat_id}/{path:path} TERMINAL_CHAT_PROXY_WRITE authenticated security
-POST /api/v1/terminals/{server_id}/chats/{chat_id}/{path:path} TERMINAL_CHAT_PROXY_WRITE authenticated security
-PUT /api/v1/terminals/{server_id}/chats/{chat_id}/{path:path} TERMINAL_CHAT_PROXY_WRITE authenticated security
-DELETE /api/v1/terminals/{server_id}/{path:path} TERMINAL_PROXY_DELETE authenticated security
-GET /api/v1/terminals/{server_id}/{path:path} TERMINAL_PROXY_READ authenticated access
-PATCH /api/v1/terminals/{server_id}/{path:path} TERMINAL_PROXY_WRITE authenticated security
-POST /api/v1/terminals/{server_id}/{path:path} TERMINAL_PROXY_WRITE authenticated security
-PUT /api/v1/terminals/{server_id}/{path:path} TERMINAL_PROXY_WRITE authenticated security
+GET /api/v1/machines/ TERMINAL_LIST_READ authenticated access
+DELETE /api/v1/machines/{server_id}/chats/{chat_id}/{path:path} TERMINAL_CHAT_PROXY_DELETE authenticated security
+GET /api/v1/machines/{server_id}/chats/{chat_id}/{path:path} TERMINAL_CHAT_PROXY_READ authenticated access
+PATCH /api/v1/machines/{server_id}/chats/{chat_id}/{path:path} TERMINAL_CHAT_PROXY_WRITE authenticated security
+POST /api/v1/machines/{server_id}/chats/{chat_id}/{path:path} TERMINAL_CHAT_PROXY_WRITE authenticated security
+PUT /api/v1/machines/{server_id}/chats/{chat_id}/{path:path} TERMINAL_CHAT_PROXY_WRITE authenticated security
+DELETE /api/v1/machines/{server_id}/{path:path} TERMINAL_PROXY_DELETE authenticated security
+GET /api/v1/machines/{server_id}/{path:path} TERMINAL_PROXY_READ authenticated access
+PATCH /api/v1/machines/{server_id}/{path:path} TERMINAL_PROXY_WRITE authenticated security
+POST /api/v1/machines/{server_id}/{path:path} TERMINAL_PROXY_WRITE authenticated security
+PUT /api/v1/machines/{server_id}/{path:path} TERMINAL_PROXY_WRITE authenticated security
 GET /api/v1/tools/ TOOL_LIST_READ authenticated access
 POST /api/v1/tools/create RESOURCE_CREATE_TOOL authenticated security
 GET /api/v1/tools/export DATA_EXPORT authenticated security
@@ -737,8 +765,11 @@ _MATCHERS = [
 def match_route_policy(method: str, path: str) -> RoutePolicy | None:
     normalized = path.rstrip('/') or '/'
     return next(
-        (policy for verb, _, pattern, policy in _MATCHERS
-         if verb == method.upper() and (pattern.fullmatch(path) or pattern.fullmatch(normalized))),
+        (
+            policy
+            for verb, _, pattern, policy in _MATCHERS
+            if verb == method.upper() and (pattern.fullmatch(path) or pattern.fullmatch(normalized))
+        ),
         None,
     )
 
@@ -747,7 +778,10 @@ def audit_route_template(method: str, path: str) -> str:
     """Never put embedded credentials or arbitrary proxy paths in an audit URI."""
     normalized = path.rstrip('/') or '/'
     return next(
-        (template for verb, template, pattern, _ in _MATCHERS
-         if verb == method.upper() and (pattern.fullmatch(path) or pattern.fullmatch(normalized))),
+        (
+            template
+            for verb, template, pattern, _ in _MATCHERS
+            if verb == method.upper() and (pattern.fullmatch(path) or pattern.fullmatch(normalized))
+        ),
         '[unmatched]',
     )

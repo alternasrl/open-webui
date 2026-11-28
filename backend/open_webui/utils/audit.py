@@ -2,7 +2,8 @@ import json
 import re
 import uuid
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass, field
+from contextvars import ContextVar
+from dataclasses import asdict, dataclass
 from enum import Enum
 from typing import (
     TYPE_CHECKING,
@@ -133,13 +134,28 @@ class AuditContext:
             self.response_body.extend(chunk[: self.max_body_size - len(self.response_body)])
 
 
-def log_model_usage(request: Request, user: UserModel, model_id: str, usage: Optional[Dict]):
+audit_context: ContextVar[Optional[AuditContext]] = ContextVar('audit_context', default=None)
+
+
+def set_audit_model(model_id: Optional[str]):
+    """Set the model on the request's audit entry. The first call wins, so models run along the way don't replace it."""
+    if context := audit_context.get():
+        context.metadata.setdefault('model_id', model_id)
+
+
+def log_model_usage(
+    request: Request, user: UserModel, model_id: str, usage: Optional[Dict], task: Optional[str] = None
+):
     """Write a model call's usage separately from its originating HTTP request."""
     request_id = getattr(request.state, 'audit_request_id', None)
     if not request_id or not usage:
         return
     try:
         usage = normalize_usage(usage)
+        extra = {'event': 'model_usage', 'request_id': request_id}
+        if task:
+            # Background calls name their task; chat replies carry none.
+            extra['task'] = task
         AuditLogger(logger).write(
             AuditLogEntry(
                 id=str(uuid.uuid4()),
@@ -152,7 +168,7 @@ def log_model_usage(request: Request, user: UserModel, model_id: str, usage: Opt
                 model_id=model_id,
                 usage={key: usage[key] for key in ('input_tokens', 'output_tokens', 'total_tokens') if key in usage},
             ),
-            extra={'event': 'model_usage', 'request_id': request_id},
+            extra=extra,
         )
     except Exception as e:
         logger.error('Failed to log model usage: {}', e)
@@ -217,6 +233,7 @@ class AuditLoggingMiddleware:
         max_body_size: int = MAX_BODY_LOG_SIZE,
         audit_level: AuditLevel = AuditLevel.NONE,
         audit_get_requests: bool = False,
+        audit_anonymous_requests: bool = False,
     ) -> None:
         self.app = app
         self.audit_logger = AuditLogger(logger)
@@ -230,15 +247,20 @@ class AuditLoggingMiddleware:
         self.audited_methods = set(self.DEFAULT_AUDITED_METHODS)
         if audit_get_requests:
             self.audited_methods.add('GET')
+        self.audit_anonymous_requests = audit_anonymous_requests
         self.audit_level = audit_level
 
         # Paths are fixed for the process lifetime; compile once instead of
         # per request. None means the corresponding mode has nothing to match.
         self._included_pattern = (
-            re.compile(r'^/api(?:/v1)?/(' + '|'.join(self.included_paths) + r')\b') if self.included_paths else None
+            re.compile(r'^(?:/api(?:/v1)?)?/(' + '|'.join(self.included_paths) + r')\b')
+            if self.included_paths
+            else None
         )
         self._excluded_pattern = (
-            re.compile(r'^/api(?:/v1)?/(' + '|'.join(self.excluded_paths) + r')\b') if self.excluded_paths else None
+            re.compile(r'^(?:/api(?:/v1)?)?/(' + '|'.join(self.excluded_paths) + r')\b')
+            if self.excluded_paths
+            else None
         )
 
         if self.included_paths and self.excluded_paths:
@@ -294,7 +316,7 @@ class AuditLoggingMiddleware:
                     '/api/v1/skills',
                     '/api/v1/prompts',
                     '/api/v1/files',
-                    '/api/v1/terminals',
+                    '/api/v1/machines',
                     '/api/v1/chats',
                     '/api/v1/chat/',
                 )
@@ -332,6 +354,7 @@ class AuditLoggingMiddleware:
         async context manager that ensures that an audit log entry is recorded after the request is processed.
         """
         context = AuditContext()
+        audit_context.set(context)
         try:
             yield context
         except BaseException:
@@ -408,9 +431,9 @@ class AuditLoggingMiddleware:
             if path.startswith(endpoint):
                 return False  # Do NOT skip logging for auth endpoints
 
-        # Skip logging if the request is not authenticated
+        # Skip logging anonymous requests unless opted in
         # Token is set by AppHTTPMiddleware from any accepted credential
-        if not getattr(request.state, 'token', None):
+        if not self.audit_anonymous_requests and not getattr(request.state, 'token', None):
             return True
 
         # Whitelist mode: only log paths that match included_paths
@@ -442,7 +465,7 @@ class AuditLoggingMiddleware:
             protocol_actor_only = (
                 request.url.path in {'/api/v1/auths/sessions/exchange', '/api/v1/auths/sessions/refresh'}
                 or audit_route_template(request.method, request.url.path)
-                == '/api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path}'
+                == '/api/v1/machines/{server_id}/browser/view/{sid}/{browser_token}/{path:path}'
             )
             if not protocol_actor_only:
                 user = user or getattr(request.state, 'user', None)
@@ -475,7 +498,7 @@ class AuditLoggingMiddleware:
                 response_status_code=context.metadata.get('response_status_code', None),
                 source_ip=self._extract_client_ip(request),
                 user_agent=request.headers.get('user-agent'),
-                model_id=getattr(request.state, 'model_id', None),
+                model_id=context.metadata.get('model_id'),
                 request_object=request_body,
                 response_object=response_body,
                 auth_outcome=getattr(request.state, 'auth_audit_outcome', None),

@@ -144,7 +144,14 @@ def test_shared_reply_preserves_owner_settings_and_actor(monkeypatch, caplog):
                     'user_id': 'owner',
                     'meta': {'untrusted': True},
                 },
-                [{'message_id': 'reply', 'model_id': 'collaborator-model'}],
+                [
+                    {
+                        'message_id': 'reply',
+                        'model_id': 'collaborator-model',
+                        'modelName': 'collaborator-model',
+                        'meta': {},
+                    }
+                ],
             )
             assert turn['messages']['reply']['user_id'] == actor.id
             await chats.Chats.upsert_message_to_chat_by_id_and_message_id(
@@ -200,7 +207,7 @@ def test_collaborator_cannot_edit_others_message(monkeypatch):
             chat.id,
             SimpleNamespace(id='owner', name='Owner', role='user'),
             {'id': 'owner-prompt', 'content': 'owner content'},
-            [{'message_id': 'owner-reply', 'model_id': 'owner-model'}],
+            [{'message_id': 'owner-reply', 'model_id': 'owner-model', 'modelName': 'owner-model', 'meta': {}}],
         )
         assert owner_turn['messages']['owner-prompt']['user_id'] == 'owner'
         monkeypatch.setattr(chat_router.Chats, 'get_chat_by_id', AsyncMock(return_value=chat))
@@ -228,14 +235,14 @@ def test_collaborator_regeneration_keeps_prompt_and_owns_reply(monkeypatch):
             chat.id,
             SimpleNamespace(id='owner', name='Owner', role='user'),
             {'id': 'owner-prompt', 'content': 'owner content'},
-            [{'message_id': 'owner-reply', 'model_id': 'owner-model'}],
+            [{'message_id': 'owner-reply', 'model_id': 'owner-model', 'modelName': 'owner-model', 'meta': {}}],
         )
         # Upstream semantics: a collaborator may regenerate, but the owner's prompt is not rewritten.
         turn = await chats.Chats.insert_chat_turn(
             chat.id,
             _actor(),
             {'id': 'owner-prompt', 'content': 'modified'},
-            [{'message_id': 'new-reply', 'model_id': 'model'}],
+            [{'message_id': 'new-reply', 'model_id': 'model', 'modelName': 'model', 'meta': {}}],
         )
         assert turn['messages']['owner-prompt']['content'] == 'owner content'
         assert turn['messages']['owner-prompt']['user_id'] == 'owner'

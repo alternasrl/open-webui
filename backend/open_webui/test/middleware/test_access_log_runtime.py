@@ -75,6 +75,8 @@ def mounted(monkeypatch, caplog):
     logger = logging.getLogger('open_webui.access')
     logger.addHandler(caplog.handler)
     caplog.set_level(logging.INFO, logger='open_webui.access')
+    # HTTPX logs full request URLs at INFO; those are client-side test logs, not server audit logs.
+    monkeypatch.setattr(logging.getLogger('httpx'), 'disabled', True)
 
     async def request(method, path, **kwargs):
         async with httpx.AsyncClient(
@@ -106,7 +108,7 @@ def assert_event(mounted, action, status, object_ref):
 @pytest.mark.parametrize('suffix', ['', 'resource'])
 def test_terminal_browser_audit_uses_verified_actor_and_hides_ticket(mounted, monkeypatch, authorized, suffix):
     from fastapi.responses import JSONResponse
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     async def browser_access(server_id, sid, ticket, request):
         if not authorized:
@@ -117,10 +119,10 @@ def test_terminal_browser_audit_uses_verified_actor_and_hides_ticket(mounted, mo
         return JSONResponse({'ok': True})
 
     monkeypatch.setattr(terminals, 'browser_access', browser_access)
-    monkeypatch.setattr(terminals, '_proxy_terminal', proxy_terminal)
+    monkeypatch.setattr(terminals, '_proxy_machine', proxy_terminal)
     monkeypatch.setattr(terminals, 'decode_token', lambda token: {'exp': time.time() + 60})
     response = asyncio.run(
-        mounted.request('GET', f'/api/v1/terminals/server/browser/view/sid/ticket-secret/{suffix}?token=query-secret')
+        mounted.request('GET', f'/api/v1/machines/server/browser/view/sid/ticket-secret/{suffix}?token=query-secret')
     )
     assert response.status_code == (200 if authorized else 401)
     events = [
@@ -141,7 +143,7 @@ def test_terminal_browser_audit_uses_verified_actor_and_hides_ticket(mounted, mo
 def test_preview_http_stream_stops_when_access_ends(mounted, monkeypatch, ending):
     import anyio
     from datetime import timedelta
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     async def scenario():
         revoked = asyncio.Event()
@@ -200,12 +202,22 @@ def test_preview_http_stream_stops_when_access_ends(mounted, monkeypatch, ending
                 received.append(message['body'])
                 first_chunk.set()
 
-        request = Request({
-            'type': 'http', 'method': 'GET', 'path': '/synthetic',
-            'query_string': b'', 'headers': [], 'scheme': 'http', 'asgi': {'spec_version': '2.4'},
-            'server': ('testserver', 80), 'client': ('127.0.0.1', 1234),
-            'state': {}, 'path_params': {},
-        }, receive=receive)
+        request = Request(
+            {
+                'type': 'http',
+                'method': 'GET',
+                'path': '/synthetic',
+                'query_string': b'',
+                'headers': [],
+                'scheme': 'http',
+                'asgi': {'spec_version': '2.4'},
+                'server': ('testserver', 80),
+                'client': ('127.0.0.1', 1234),
+                'state': {},
+                'path_params': {},
+            },
+            receive=receive,
+        )
         monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
         monkeypatch.setattr(terminals, 'BROWSER_ACCESS_RECHECK_SECONDS', 0.02)
         monkeypatch.setattr(terminals, 'browser_access', access)
@@ -218,8 +230,8 @@ def test_preview_http_stream_stops_when_access_ends(mounted, monkeypatch, ending
                 await asyncio.Event().wait()
             return {'id': 'server', 'url': 'http://synthetic.invalid'}
 
-        monkeypatch.setattr(terminals, 'find_terminal_connection', connection)
-        monkeypatch.setattr(terminals, 'get_terminal_client', lambda *args, **kwargs: Client())
+        monkeypatch.setattr(terminals, 'find_machine_connection', connection)
+        monkeypatch.setattr(terminals, 'get_machine_client', lambda *args, **kwargs: Client())
         if ending == 'late-start':
             with pytest.raises(HTTPException) as error:
                 await terminals.browser_http(request, 'server', 'sid', token, 'image')
@@ -266,7 +278,7 @@ def test_preview_http_stream_stops_when_access_ends(mounted, monkeypatch, ending
 
 def test_preview_http_stream_expiry_interrupts_blocked_send(mounted, monkeypatch):
     from datetime import timedelta
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     async def scenario():
         sending = asyncio.Event()
@@ -304,14 +316,29 @@ def test_preview_http_stream_expiry_interrupts_blocked_send(mounted, monkeypatch
         data = {'resource': 'browser', 'capability': 'capability', 'relay': {}, 'exp': auth.decode_token(token)['exp']}
         monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
         monkeypatch.setattr(terminals, 'browser_access', AsyncMock(return_value=(mounted.user, data)))
-        monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={
-            'id': 'server', 'url': 'http://synthetic.invalid',
-        }))
-        monkeypatch.setattr(terminals, 'get_terminal_client', lambda *args, **kwargs: Client())
+        monkeypatch.setattr(
+            terminals,
+            'find_machine_connection',
+            AsyncMock(
+                return_value={
+                    'id': 'server',
+                    'url': 'http://synthetic.invalid',
+                }
+            ),
+        )
+        monkeypatch.setattr(terminals, 'get_machine_client', lambda *args, **kwargs: Client())
         scope = {
-            'type': 'http', 'method': 'GET', 'path': '/synthetic',
-            'query_string': b'', 'headers': [], 'scheme': 'http', 'asgi': {'spec_version': '2.4'},
-            'server': ('testserver', 80), 'client': ('127.0.0.1', 1234), 'state': {}, 'path_params': {},
+            'type': 'http',
+            'method': 'GET',
+            'path': '/synthetic',
+            'query_string': b'',
+            'headers': [],
+            'scheme': 'http',
+            'asgi': {'spec_version': '2.4'},
+            'server': ('testserver', 80),
+            'client': ('127.0.0.1', 1234),
+            'state': {},
+            'path_params': {},
         }
         response = await terminals.browser_http(Request(scope, receive=receive), 'server', 'sid', token, 'image')
         task = asyncio.create_task(response(scope, receive, send))
@@ -326,7 +353,7 @@ def test_preview_http_stream_expiry_interrupts_blocked_send(mounted, monkeypatch
 @pytest.mark.parametrize('ending', ['expiry', 'revocation'])
 def test_preview_http_stalled_upstream_headers_end_with_access(mounted, monkeypatch, ending):
     from datetime import timedelta
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     async def scenario():
         revoked = asyncio.Event()
@@ -348,18 +375,34 @@ def test_preview_http_stalled_upstream_headers_end_with_access(mounted, monkeypa
             async def close(self):
                 closed.set()
 
-        request = Request({
-            'type': 'http', 'method': 'GET', 'path': '/synthetic',
-            'query_string': b'', 'headers': [], 'scheme': 'http',
-            'server': ('testserver', 80), 'client': ('127.0.0.1', 1234), 'state': {}, 'path_params': {},
-        })
+        request = Request(
+            {
+                'type': 'http',
+                'method': 'GET',
+                'path': '/synthetic',
+                'query_string': b'',
+                'headers': [],
+                'scheme': 'http',
+                'server': ('testserver', 80),
+                'client': ('127.0.0.1', 1234),
+                'state': {},
+                'path_params': {},
+            }
+        )
         monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
         monkeypatch.setattr(terminals, 'BROWSER_ACCESS_RECHECK_SECONDS', 0.02)
         monkeypatch.setattr(terminals, 'browser_access', access)
-        monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={
-            'id': 'server', 'url': 'http://synthetic.invalid',
-        }))
-        monkeypatch.setattr(terminals, 'get_terminal_client', lambda *args, **kwargs: Client())
+        monkeypatch.setattr(
+            terminals,
+            'find_machine_connection',
+            AsyncMock(
+                return_value={
+                    'id': 'server',
+                    'url': 'http://synthetic.invalid',
+                }
+            ),
+        )
+        monkeypatch.setattr(terminals, 'get_machine_client', lambda *args, **kwargs: Client())
         task = asyncio.create_task(terminals.browser_http(request, 'server', 'sid', token, 'image'))
         try:
             await asyncio.wait_for(started.wait(), timeout=1)
@@ -378,7 +421,7 @@ def test_preview_http_stalled_upstream_headers_end_with_access(mounted, monkeypa
 
 def test_preview_http_does_not_connect_when_initial_access_outlives_token(mounted, monkeypatch):
     from datetime import timedelta
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     async def scenario():
         token = auth.create_token({'id': 'actor'}, timedelta(seconds=2))
@@ -386,14 +429,23 @@ def test_preview_http_does_not_connect_when_initial_access_outlives_token(mounte
         async def stalled_access(*args):
             await asyncio.Event().wait()
 
-        request = Request({
-            'type': 'http', 'method': 'GET', 'path': '/synthetic',
-            'query_string': b'', 'headers': [], 'scheme': 'http',
-            'server': ('testserver', 80), 'client': ('127.0.0.1', 1234), 'state': {}, 'path_params': {},
-        })
+        request = Request(
+            {
+                'type': 'http',
+                'method': 'GET',
+                'path': '/synthetic',
+                'query_string': b'',
+                'headers': [],
+                'scheme': 'http',
+                'server': ('testserver', 80),
+                'client': ('127.0.0.1', 1234),
+                'state': {},
+                'path_params': {},
+            }
+        )
         proxy = AsyncMock()
         monkeypatch.setattr(terminals, 'browser_access', stalled_access)
-        monkeypatch.setattr(terminals, '_proxy_terminal', proxy)
+        monkeypatch.setattr(terminals, '_proxy_machine', proxy)
         with pytest.raises(HTTPException) as error:
             await asyncio.wait_for(terminals.browser_http(request, 'server', 'sid', token, 'image'), timeout=3)
         assert error.value.status_code == 401
@@ -403,12 +455,16 @@ def test_preview_http_does_not_connect_when_initial_access_outlives_token(mounte
 
 
 def test_denied_preview_does_not_attribute_ambient_user_in_structured_audit(mounted, monkeypatch):
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     monkeypatch.setattr(terminals, 'browser_access', AsyncMock(side_effect=HTTPException(401, 'expired')))
     monkeypatch.setattr(audit.AuditLoggingMiddleware, '_get_authenticated_user', AsyncMock(return_value=mounted.user))
     response = _audit_wrapped_request(
-        mounted, monkeypatch, 'GET', '/api/v1/terminals/server/browser/view/sid/ticket/file', None,
+        mounted,
+        monkeypatch,
+        'GET',
+        '/api/v1/machines/server/browser/view/sid/ticket/file',
+        None,
     )
     assert response.status_code == 401
     assert mounted.entries[-1]['user'] == {}
@@ -423,7 +479,7 @@ def test_preview_credentials_do_not_enter_otel_spans(mounted, monkeypatch, relay
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
     from open_webui.utils.telemetry import instrumentors
 
     exporter = InMemorySpanExporter()
@@ -432,19 +488,36 @@ def test_preview_credentials_do_not_enter_otel_spans(mounted, monkeypatch, relay
     monkeypatch.setattr(trace, '_TRACER_PROVIDER', provider)
     for instrumentor in (
         instrumentors.SQLAlchemyInstrumentor,
-        instrumentors.RequestsInstrumentor, instrumentors.LoggingInstrumentor,
-        instrumentors.HTTPXClientInstrumentor, instrumentors.SystemMetricsInstrumentor,
+        instrumentors.RequestsInstrumentor,
+        instrumentors.LoggingInstrumentor,
+        instrumentors.HTTPXClientInstrumentor,
+        instrumentors.SystemMetricsInstrumentor,
     ):
         monkeypatch.setattr(instrumentor, 'instrument', lambda *args, **kwargs: None)
-    monkeypatch.setattr(terminals, 'browser_access', AsyncMock(return_value=(
-        mounted.user, {'resource': 'browser', 'capability': 'upstream-secret', 'relay': {}, 'exp': time.time() + 60},
-    )))
+    monkeypatch.setattr(
+        terminals,
+        'browser_access',
+        AsyncMock(
+            return_value=(
+                mounted.user,
+                {'resource': 'browser', 'capability': 'upstream-secret', 'relay': {}, 'exp': time.time() + 60},
+            )
+        ),
+    )
     monkeypatch.setattr(terminals, 'decode_token', lambda token: {'exp': time.time() + 60})
     monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
     monkeypatch.setattr(terminals, 'ENABLE_OTEL', True)
-    monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={
-        'id': 'server', 'url': 'http://127.0.0.1:9', 'terminal_context': {'user_id': 'actor'},
-    }))
+    monkeypatch.setattr(
+        terminals,
+        'find_machine_connection',
+        AsyncMock(
+            return_value={
+                'id': 'server',
+                'url': 'http://127.0.0.1:9',
+                'terminal_context': {'user_id': 'actor'},
+            }
+        ),
+    )
     if relay == 'redis':
         import redis.asyncio
 
@@ -459,13 +532,16 @@ def test_preview_credentials_do_not_enter_otel_spans(mounted, monkeypatch, relay
             async def close(self):
                 pass
 
-        monkeypatch.setattr(terminals, 'get_terminal_client', lambda *args, **kwargs: Relay())
+        monkeypatch.setattr(terminals, 'get_machine_client', lambda *args, **kwargs: Relay())
     try:
         monkeypatch.setattr(app, 'middleware_stack', None)
         instrumentors.Instrumentor(app, None)._instrument()
-        response = asyncio.run(mounted.request(
-            'GET', '/api/v1/terminals/server/browser/view/sid/ticket-secret/file?query-secret',
-        ))
+        response = asyncio.run(
+            mounted.request(
+                'GET',
+                '/api/v1/machines/server/browser/view/sid/ticket-secret/file?query-secret',
+            )
+        )
         assert response.status_code == 502
         asyncio.run(mounted.request('GET', '/health'))
     finally:
@@ -501,11 +577,13 @@ def test_remote_tether_frames_do_not_enter_redis_spans(monkeypatch):
     monkeypatch.setattr(tether, 'ENABLE_OTEL', True, raising=False)
     RedisInstrumentor().instrument(request_hook=redis_request_hook)
     try:
+
         async def scenario():
             hub = tether.Hub()
             hub.redis = redis.asyncio.Redis(host='localhost', port=6379)
             connection = SimpleNamespace(
-                routes={'stream': 'remote'}, presence={'connection': 'connection'},
+                routes={'stream': 'remote'},
+                presence={'connection': 'connection'},
             )
             await hub.returned(connection, {'type': 'data', 'stream': 'stream'}, b'remote-preview-secret')
             await hub.redis.publish('ordinary-channel', 'nonsecret-positive-control')
@@ -514,7 +592,9 @@ def test_remote_tether_frames_do_not_enter_redis_spans(monkeypatch):
     finally:
         RedisInstrumentor().uninstrument()
         provider.shutdown()
-    serialized = repr([(span.name, dict(span.attributes), list(span.events), span.status) for span in exporter.get_finished_spans()])
+    serialized = repr(
+        [(span.name, dict(span.attributes), list(span.events), span.status) for span in exporter.get_finished_spans()]
+    )
     assert 'nonsecret-positive-control' in serialized
     assert 'remote-preview-secret' not in serialized
 
@@ -526,9 +606,12 @@ def test_uvicorn_websocket_logging_never_emits_ticket(monkeypatch):
     sink.level.return_value.name = 'INFO'
     monkeypatch.setattr(logger_module, 'logger', sink)
     record = logging.LogRecord(
-        'uvicorn.error', logging.INFO, __file__, 1,
+        'uvicorn.error',
+        logging.INFO,
+        __file__,
+        1,
         '%s - "WebSocket %s" [accepted]',
-        ('127.0.0.1:1234', '/api/v1/terminals/server/browser/view/sid/ticket-secret/ws?query-secret'),
+        ('127.0.0.1:1234', '/api/v1/machines/server/browser/view/sid/ticket-secret/ws?query-secret'),
         None,
     )
     logger_module.InterceptHandler().emit(record)
@@ -579,9 +662,12 @@ def test_uvicorn_access_handler_drops_raw_url_even_if_level_is_reset(monkeypatch
     sink = MagicMock()
     monkeypatch.setattr(logger_module, 'logger', sink)
     record = logging.LogRecord(
-        'uvicorn.access', logging.INFO, __file__, 1,
+        'uvicorn.access',
+        logging.INFO,
+        __file__,
+        1,
         '%s - "%s %s HTTP/%s" %d',
-        ('127.0.0.1:1234', 'GET', '/api/v1/terminals/server/browser/view/sid/ticket-secret/resource', '1.1', 200),
+        ('127.0.0.1:1234', 'GET', '/api/v1/machines/server/browser/view/sid/ticket-secret/resource', '1.1', 200),
         None,
     )
     logger_module.InterceptHandler().emit(record)
@@ -590,7 +676,7 @@ def test_uvicorn_access_handler_drops_raw_url_even_if_level_is_reset(monkeypatch
 
 @pytest.mark.parametrize('outcome', ['success', 'denied', 'upstream-error', 'configuration-error'])
 def test_terminal_browser_websocket_handshake_audits_verified_identity(mounted, monkeypatch, outcome):
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     async def browser_access(server_id, sid, ticket, request):
         if outcome == 'denied':
@@ -612,17 +698,17 @@ def test_terminal_browser_websocket_handshake_audits_verified_identity(mounted, 
         def ws_connect(self, *args, **kwargs):
             return self
 
-    ws = SimpleNamespace(
-        accept=AsyncMock(), close=AsyncMock(), headers={'X-Request-ID': 'waf|request'}
-    )
+    ws = SimpleNamespace(accept=AsyncMock(), close=AsyncMock(), headers={'X-Request-ID': 'waf|request'})
     monkeypatch.setattr(terminals, 'browser_access', browser_access)
     monkeypatch.setattr(terminals, 'decode_token', lambda token: {'exp': time.time() + 60})
     monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
-    monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={'id': 'server'}))
+    monkeypatch.setattr(terminals, 'find_machine_connection', AsyncMock(return_value={'id': 'server'}))
     monkeypatch.setattr(
-        terminals, 'get_terminal_server_url', lambda *args: None if outcome == 'configuration-error' else 'http://synthetic.invalid'
+        terminals,
+        'get_machine_url',
+        lambda *args: None if outcome == 'configuration-error' else 'http://synthetic.invalid',
     )
-    monkeypatch.setattr(terminals, 'get_terminal_client', lambda *args, **kwargs: Connection())
+    monkeypatch.setattr(terminals, 'get_machine_client', lambda *args, **kwargs: Connection())
     monkeypatch.setattr(terminals, 'relay_from_browser', finish)
     monkeypatch.setattr(terminals, 'relay_to_browser', finish)
     monkeypatch.setattr(terminals, 'watch_access', finish)
@@ -633,7 +719,8 @@ def test_terminal_browser_websocket_handshake_audits_verified_identity(mounted, 
     else:
         asyncio.run(terminals.browser_ws(ws, 'server', 'sid', 'ticket-secret', 'ws'))
     records = [
-        record.getMessage() for record in mounted.logs.records
+        record.getMessage()
+        for record in mounted.logs.records
         if record.name == 'open_webui.access' and 'action=TERMINAL_BROWSER_WS |' in record.getMessage()
     ]
     assert len(records) == 1
@@ -647,7 +734,7 @@ def test_terminal_browser_websocket_handshake_audits_verified_identity(mounted, 
 @pytest.mark.parametrize('connection_error', [True, False])
 def test_browser_proxy_errors_hide_upstream_capability(mounted, monkeypatch, connection_error):
     import aiohttp
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     class Client:
         async def request(self, **kwargs):
@@ -660,56 +747,100 @@ def test_browser_proxy_errors_hide_upstream_capability(mounted, monkeypatch, con
     async def receive():
         return {'type': 'http.request', 'body': b'', 'more_body': False}
 
-    request = Request({
-        'type': 'http', 'method': 'GET', 'path': '/synthetic',
-        'query_string': b'', 'headers': [], 'scheme': 'http',
-        'server': ('testserver', 80), 'client': ('127.0.0.1', 1234),
-        'state': {'browser_auth': {}}, 'path_params': {},
-    }, receive=receive)
+    request = Request(
+        {
+            'type': 'http',
+            'method': 'GET',
+            'path': '/synthetic',
+            'query_string': b'',
+            'headers': [],
+            'scheme': 'http',
+            'server': ('testserver', 80),
+            'client': ('127.0.0.1', 1234),
+            'state': {'browser_auth': {}},
+            'path_params': {},
+        },
+        receive=receive,
+    )
     log = MagicMock()
     monkeypatch.setattr(terminals, 'log', log)
     monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
-    monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={'id': 'server', 'url': 'http://synthetic.invalid'}))
-    monkeypatch.setattr(terminals, 'get_terminal_client', lambda *args, **kwargs: Client())
-    response = asyncio.run(terminals._proxy_terminal(
-        'server', 'browser/view/sid/capability-secret/path', request, mounted.user,
-        context={}, browser_auth={},
-    ))
+    monkeypatch.setattr(
+        terminals,
+        'find_machine_connection',
+        AsyncMock(return_value={'id': 'server', 'url': 'http://synthetic.invalid'}),
+    )
+    monkeypatch.setattr(terminals, 'get_machine_client', lambda *args, **kwargs: Client())
+    response = asyncio.run(
+        terminals._proxy_machine(
+            'server',
+            'browser/view/sid/capability-secret/path',
+            request,
+            mounted.user,
+            context={},
+            browser_auth={},
+        )
+    )
     assert response.status_code == 502
     assert b'capability-secret' not in response.body
     assert 'capability-secret' not in repr(log.mock_calls)
 
 
-@pytest.mark.parametrize('kind,valid,allowed', [
-    ('jwt', True, True), ('jwt', False, True),
-    ('api_key', True, True), ('api_key', False, True), ('api_key', True, False),
-])
+@pytest.mark.parametrize(
+    'kind,valid,allowed',
+    [
+        ('jwt', True, True),
+        ('jwt', False, True),
+        ('api_key', True, True),
+        ('api_key', False, True),
+        ('api_key', True, False),
+    ],
+)
 def test_preview_revalidates_issuing_credential(mounted, monkeypatch, kind, valid, allowed):
     from datetime import timedelta
     from fastapi.responses import JSONResponse
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
     from open_webui.utils import browser
 
     issuer = (
-        auth.create_token({'id': 'actor', 'sid': 'session'}, timedelta(minutes=5))
-        if kind == 'jwt' else 'sk-test-only'
+        auth.create_token({'id': 'actor', 'sid': 'session'}, timedelta(minutes=5)) if kind == 'jwt' else 'sk-test-only'
     )
     monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
-    monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={
-        'id': 'server', 'url': 'http://synthetic.invalid', 'template_id': 'template',
-        'terminal_context': {'user_id': 'actor'},
-    }))
+    monkeypatch.setattr(
+        terminals,
+        'find_machine_connection',
+        AsyncMock(
+            return_value={
+                'id': 'server',
+                'url': 'http://synthetic.invalid',
+                'template_id': 'template',
+                'machine_context': {'user_id': 'actor'},
+            }
+        ),
+    )
     monkeypatch.setattr(auth, 'is_valid_token', AsyncMock(return_value=valid))
     monkeypatch.setattr(auth.Users, 'get_user_by_id', AsyncMock(return_value=mounted.user))
     monkeypatch.setattr(auth.Users, 'get_user_by_api_key', AsyncMock(return_value=mounted.user if valid else None))
     monkeypatch.setattr(auth.Users, 'update_last_active_by_id', AsyncMock())
-    monkeypatch.setattr(auth.Config, 'get_many', AsyncMock(return_value={
-        'auth.enable_api_keys': True, 'user.permissions': {}, 'auth.api_key.endpoint_restrictions': True,
-        'auth.api_key.allowed_endpoints': '/api/v1/terminals' if allowed else '/api/v1/chats',
-    }))
-    issued = asyncio.run(mounted.request(
-        'POST', '/api/v1/terminals/server/files/preview', headers={'Authorization': f'Bearer {issuer}'},
-    ))
+    monkeypatch.setattr(
+        auth.Config,
+        'get_many',
+        AsyncMock(
+            return_value={
+                'auth.enable_api_keys': True,
+                'user.permissions': {},
+                'auth.api_key.endpoint_restrictions': True,
+                'auth.api_key.allowed_endpoints': '/api/v1/machines' if allowed else '/api/v1/chats',
+            }
+        ),
+    )
+    issued = asyncio.run(
+        mounted.request(
+            'POST',
+            '/api/v1/machines/server/files/preview',
+            headers={'Authorization': f'Bearer {issuer}'},
+        )
+    )
     assert issued.status_code == 200
     url = issued.json()['url']
     if kind == 'jwt':
@@ -719,7 +850,7 @@ def test_preview_revalidates_issuing_credential(mounted, monkeypatch, kind, vali
     async def proxy(*args, **kwargs):
         return JSONResponse({'ok': True})
 
-    monkeypatch.setattr(terminals, '_proxy_terminal', proxy)
+    monkeypatch.setattr(terminals, '_proxy_machine', proxy)
     response = asyncio.run(mounted.request('GET', url + 'file', headers={'Authorization': ''}))
     assert response.status_code == (200 if valid and allowed else 401 if not valid else 403)
     assert issuer not in mounted.logs.text
@@ -733,8 +864,12 @@ def test_preview_rejects_expired_or_legacy_unbound_token(mounted, monkeypatch, e
 
     issuer = auth.create_token({'id': 'actor'}, timedelta(minutes=5))
     payload = {
-        'typ': 'browser_view', 'server': 'server', 'user': 'actor', 'session': 'files',
-        'resource': 'files', 'capability': '',
+        'typ': 'browser_view',
+        'server': 'server',
+        'user': 'actor',
+        'session': 'files',
+        'resource': 'files',
+        'capability': '',
         'relay': encrypt_data({'authorization': None, 'cookies': {}, **({'issuer': issuer} if expired else {})}),
     }
     token = auth.create_token(payload, timedelta(minutes=5))
@@ -743,9 +878,13 @@ def test_preview_rejects_expired_or_legacy_unbound_token(mounted, monkeypatch, e
         claims['exp'] = int(time.time()) - 1
         token = jwt.encode(claims, auth.SESSION_SECRET, algorithm=auth.ALGORITHM)
     monkeypatch.setattr(auth.Users, 'get_user_by_id', AsyncMock(return_value=mounted.user))
-    response = asyncio.run(mounted.request(
-        'GET', f'/api/v1/terminals/server/browser/view/files/{token}/file', headers={'Authorization': ''},
-    ))
+    response = asyncio.run(
+        mounted.request(
+            'GET',
+            f'/api/v1/machines/server/browser/view/files/{token}/file',
+            headers={'Authorization': ''},
+        )
+    )
     assert response.status_code == 401
     assert token not in mounted.logs.text and issuer not in mounted.logs.text
 
@@ -755,33 +894,63 @@ def test_preview_rechecks_real_renewable_session_revocation(mounted, monkeypatch
     from datetime import timedelta
     from fastapi.responses import JSONResponse
     from open_webui.models.auth_sessions import AuthSessions
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
     from open_webui.utils import mfa
 
-    issuer = auth.create_token({
-        'id': 'actor', 'sid': 'session', 'typ': 'session', 'session_stamp': 'stamp',
-    }, timedelta(minutes=5))
+    issuer = auth.create_token(
+        {
+            'id': 'actor',
+            'sid': 'session',
+            'typ': 'session',
+            'session_stamp': 'stamp',
+        },
+        timedelta(minutes=5),
+    )
     monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
-    monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={
-        'id': 'server', 'url': 'http://synthetic.invalid', 'template_id': 'template',
-        'terminal_context': {'user_id': 'actor'},
-    }))
+    monkeypatch.setattr(
+        terminals,
+        'find_machine_connection',
+        AsyncMock(
+            return_value={
+                'id': 'server',
+                'url': 'http://synthetic.invalid',
+                'template_id': 'template',
+                'machine_context': {'user_id': 'actor'},
+            }
+        ),
+    )
     monkeypatch.setattr(mfa, 'get_auth', AsyncMock(return_value=SimpleNamespace(session_stamp='stamp')))
     monkeypatch.setattr(mfa, 'get_mfa_config', AsyncMock(return_value={}))
     monkeypatch.setattr(mfa, 'is_mfa_required', lambda *args: False)
-    monkeypatch.setattr(AuthSessions, 'get', AsyncMock(return_value=None if revoked else SimpleNamespace(
-        user_id='actor', refresh_token_id='refresh', expires_at=int(time.time()) + 600,
-    )))
+    monkeypatch.setattr(
+        AuthSessions,
+        'get',
+        AsyncMock(
+            return_value=(
+                None
+                if revoked
+                else SimpleNamespace(
+                    user_id='actor',
+                    refresh_token_id='refresh',
+                    expires_at=int(time.time()) + 600,
+                )
+            )
+        ),
+    )
     monkeypatch.setattr(auth.Users, 'get_user_by_id', AsyncMock(return_value=mounted.user))
-    issued = asyncio.run(mounted.request(
-        'POST', '/api/v1/terminals/server/files/preview', headers={'Authorization': f'Bearer {issuer}'},
-    ))
+    issued = asyncio.run(
+        mounted.request(
+            'POST',
+            '/api/v1/machines/server/files/preview',
+            headers={'Authorization': f'Bearer {issuer}'},
+        )
+    )
     assert issued.status_code == 200
 
     async def proxy(*args, **kwargs):
         return JSONResponse({'ok': True})
 
-    monkeypatch.setattr(terminals, '_proxy_terminal', proxy)
+    monkeypatch.setattr(terminals, '_proxy_machine', proxy)
     response = asyncio.run(mounted.request('GET', issued.json()['url'] + 'file', headers={'Authorization': ''}))
     assert response.status_code == (401 if revoked else 200)
 
@@ -790,26 +959,40 @@ def test_preview_rejects_issuer_when_revocation_store_is_unavailable(mounted, mo
     from datetime import timedelta
     from fastapi.responses import JSONResponse
     from redis.exceptions import RedisError
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
     from open_webui.utils import mfa
 
     issuer = auth.create_token({'id': 'actor', 'session_stamp': 'stamp'}, timedelta(minutes=5))
     monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
-    monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={
-        'id': 'server', 'url': 'http://synthetic.invalid', 'template_id': 'template',
-        'terminal_context': {'user_id': 'actor'},
-    }))
+    monkeypatch.setattr(
+        terminals,
+        'find_machine_connection',
+        AsyncMock(
+            return_value={
+                'id': 'server',
+                'url': 'http://synthetic.invalid',
+                'template_id': 'template',
+                'machine_context': {'user_id': 'actor'},
+            }
+        ),
+    )
     monkeypatch.setattr(mfa, 'get_auth', AsyncMock(return_value=SimpleNamespace(session_stamp='stamp')))
     monkeypatch.setattr(mfa, 'get_mfa_config', AsyncMock(return_value={}))
     monkeypatch.setattr(mfa, 'is_mfa_required', lambda *args: False)
     monkeypatch.setattr(auth.Users, 'get_user_by_id', AsyncMock(return_value=mounted.user))
     monkeypatch.setitem(app.state._state, 'redis', SimpleNamespace(get=AsyncMock(return_value=None)))
-    issued = asyncio.run(mounted.request(
-        'POST', '/api/v1/terminals/server/files/preview', headers={'Authorization': f'Bearer {issuer}'},
-    ))
+    issued = asyncio.run(
+        mounted.request(
+            'POST',
+            '/api/v1/machines/server/files/preview',
+            headers={'Authorization': f'Bearer {issuer}'},
+        )
+    )
     assert issued.status_code == 200
-    monkeypatch.setitem(app.state._state, 'redis', SimpleNamespace(get=AsyncMock(side_effect=RedisError('unavailable'))))
-    monkeypatch.setattr(terminals, '_proxy_terminal', AsyncMock(return_value=JSONResponse({'ok': True})))
+    monkeypatch.setitem(
+        app.state._state, 'redis', SimpleNamespace(get=AsyncMock(side_effect=RedisError('unavailable')))
+    )
+    monkeypatch.setattr(terminals, '_proxy_machine', AsyncMock(return_value=JSONResponse({'ok': True})))
     response = asyncio.run(mounted.request('GET', issued.json()['url'] + 'file', headers={'Authorization': ''}))
     assert response.status_code >= 400
 
@@ -817,7 +1000,7 @@ def test_preview_rejects_issuer_when_revocation_store_is_unavailable(mounted, mo
 def test_preview_rejects_web_jwt_after_signout(mounted, monkeypatch):
     from datetime import timedelta
     from fastapi.responses import JSONResponse
-    from open_webui.routers import auths, terminals
+    from open_webui.routers import auths, machines as terminals
     from open_webui.socket import main as socket_main
     from open_webui.utils import mfa
 
@@ -832,10 +1015,18 @@ def test_preview_rejects_web_jwt_after_signout(mounted, monkeypatch):
 
     monkeypatch.setitem(app.state._state, 'redis', SimpleNamespace(get=get, set=set_key))
     monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
-    monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={
-        'id': 'server', 'url': 'http://synthetic.invalid', 'template_id': 'template',
-        'terminal_context': {'user_id': 'actor'},
-    }))
+    monkeypatch.setattr(
+        terminals,
+        'find_machine_connection',
+        AsyncMock(
+            return_value={
+                'id': 'server',
+                'url': 'http://synthetic.invalid',
+                'template_id': 'template',
+                'machine_context': {'user_id': 'actor'},
+            }
+        ),
+    )
     monkeypatch.setattr(mfa, 'get_auth', AsyncMock(return_value=SimpleNamespace(session_stamp='stamp')))
     monkeypatch.setattr(mfa, 'get_mfa_config', AsyncMock(return_value=SimpleNamespace(ENABLE_MFA=False)))
     monkeypatch.setattr(mfa, 'is_mfa_required', lambda *args: False)
@@ -847,71 +1038,115 @@ def test_preview_rejects_web_jwt_after_signout(mounted, monkeypatch):
         yield mounted.db
 
     monkeypatch.setitem(app.dependency_overrides, auths.get_async_session, database)
-    issued = asyncio.run(mounted.request(
-        'POST', '/api/v1/terminals/server/files/preview', headers={'Authorization': f'Bearer {issuer}'},
-    ))
+    issued = asyncio.run(
+        mounted.request(
+            'POST',
+            '/api/v1/machines/server/files/preview',
+            headers={'Authorization': f'Bearer {issuer}'},
+        )
+    )
     assert issued.status_code == 200
-    monkeypatch.setattr(terminals, '_proxy_terminal', AsyncMock(return_value=JSONResponse({'ok': True})))
-    assert asyncio.run(mounted.request(
-        'GET', issued.json()['url'] + 'file', headers={'Authorization': ''},
-    )).status_code == 200
-    logout = asyncio.run(mounted.request('POST', '/api/v1/auths/signout', headers={'Authorization': f'Bearer {issuer}'}))
+    monkeypatch.setattr(terminals, '_proxy_machine', AsyncMock(return_value=JSONResponse({'ok': True})))
+    assert (
+        asyncio.run(
+            mounted.request(
+                'GET',
+                issued.json()['url'] + 'file',
+                headers={'Authorization': ''},
+            )
+        ).status_code
+        == 200
+    )
+    logout = asyncio.run(
+        mounted.request('POST', '/api/v1/auths/signout', headers={'Authorization': f'Bearer {issuer}'})
+    )
     assert logout.status_code == 200
-    assert asyncio.run(mounted.request(
-        'GET', issued.json()['url'] + 'file', headers={'Authorization': ''},
-    )).status_code == 401
+    assert (
+        asyncio.run(
+            mounted.request(
+                'GET',
+                issued.json()['url'] + 'file',
+                headers={'Authorization': ''},
+            )
+        ).status_code
+        == 401
+    )
 
 
 def test_preview_without_sid_requires_redis_at_issue_and_use(mounted, monkeypatch):
     from datetime import timedelta
     from fastapi.responses import JSONResponse
     from redis.exceptions import RedisError
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
     from open_webui.utils import mfa
 
     issuer = auth.create_token({'id': 'actor', 'session_stamp': 'stamp'}, timedelta(minutes=5))
     monkeypatch.setitem(app.state._state, 'redis', None)
     monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
-    monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={
-        'id': 'server', 'url': 'http://synthetic.invalid', 'template_id': 'template',
-        'terminal_context': {'user_id': 'actor'},
-    }))
+    monkeypatch.setattr(
+        terminals,
+        'find_machine_connection',
+        AsyncMock(
+            return_value={
+                'id': 'server',
+                'url': 'http://synthetic.invalid',
+                'template_id': 'template',
+                'machine_context': {'user_id': 'actor'},
+            }
+        ),
+    )
     monkeypatch.setattr(mfa, 'get_auth', AsyncMock(return_value=SimpleNamespace(session_stamp='stamp')))
     monkeypatch.setattr(mfa, 'get_mfa_config', AsyncMock(return_value={}))
     monkeypatch.setattr(mfa, 'is_mfa_required', lambda *args: False)
     monkeypatch.setattr(auth.Users, 'get_user_by_id', AsyncMock(return_value=mounted.user))
     headers = {'Authorization': f'Bearer {issuer}'}
-    path = '/api/v1/terminals/server/files/preview'
+    path = '/api/v1/machines/server/files/preview'
     assert asyncio.run(mounted.request('POST', path, headers=headers)).status_code == 401
 
-    monkeypatch.setitem(app.state._state, 'redis', SimpleNamespace(get=AsyncMock(side_effect=RedisError('unavailable'))))
+    monkeypatch.setitem(
+        app.state._state, 'redis', SimpleNamespace(get=AsyncMock(side_effect=RedisError('unavailable')))
+    )
     assert asyncio.run(mounted.request('POST', path, headers=headers)).status_code == 401
     monkeypatch.setitem(app.state._state, 'redis', SimpleNamespace(get=AsyncMock(return_value=None)))
     issued = asyncio.run(mounted.request('POST', path, headers=headers))
     assert issued.status_code == 200
-    monkeypatch.setattr(terminals, '_proxy_terminal', AsyncMock(return_value=JSONResponse({'ok': True})))
-    assert asyncio.run(mounted.request('GET', issued.json()['url'] + 'file', headers={'Authorization': ''})).status_code == 200
+    monkeypatch.setattr(terminals, '_proxy_machine', AsyncMock(return_value=JSONResponse({'ok': True})))
+    assert (
+        asyncio.run(mounted.request('GET', issued.json()['url'] + 'file', headers={'Authorization': ''})).status_code
+        == 200
+    )
     monkeypatch.setitem(app.state._state, 'redis', None)
-    assert asyncio.run(mounted.request('GET', issued.json()['url'] + 'file', headers={'Authorization': ''})).status_code == 401
+    assert (
+        asyncio.run(mounted.request('GET', issued.json()['url'] + 'file', headers={'Authorization': ''})).status_code
+        == 401
+    )
 
 
 def test_browser_session_denial_does_not_contact_terminal(mounted, monkeypatch):
     from datetime import timedelta
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     issuer = auth.create_token({'id': 'actor'}, timedelta(minutes=5))
     monkeypatch.setitem(app.state._state, 'redis', None)
     monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
-    resolver = AsyncMock(return_value={
-        'id': 'server', 'url': 'http://synthetic.invalid', 'template_id': 'template',
-        'terminal_context': {'user_id': 'actor'},
-    })
-    monkeypatch.setattr(terminals, 'find_terminal_connection', resolver)
+    resolver = AsyncMock(
+        return_value={
+            'id': 'server',
+            'url': 'http://synthetic.invalid',
+            'template_id': 'template',
+            'machine_context': {'user_id': 'actor'},
+        }
+    )
+    monkeypatch.setattr(terminals, 'find_machine_connection', resolver)
     client = MagicMock()
-    monkeypatch.setattr(terminals, 'get_terminal_client', client)
-    response = asyncio.run(mounted.request(
-        'POST', '/api/v1/terminals/server/browser/sessions', headers={'Authorization': f'Bearer {issuer}'},
-    ))
+    monkeypatch.setattr(terminals, 'get_machine_client', client)
+    response = asyncio.run(
+        mounted.request(
+            'POST',
+            '/api/v1/machines/server/browser/sessions',
+            headers={'Authorization': f'Bearer {issuer}'},
+        )
+    )
     assert response.status_code == 401
     client.assert_not_called()
     resolver.assert_not_awaited()
@@ -919,24 +1154,34 @@ def test_browser_session_denial_does_not_contact_terminal(mounted, monkeypatch):
 
 def test_open_browser_websocket_closes_after_issuer_revocation(mounted, monkeypatch):
     from datetime import timedelta
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
     from open_webui.utils.browser import create_browser_token
 
     issuer = auth.create_token({'id': 'actor', 'sid': 'session'}, timedelta(minutes=5))
     issuing_request = SimpleNamespace(
-        headers={'Authorization': f'Bearer {issuer}'}, cookies={}, state=SimpleNamespace(),
+        headers={'Authorization': f'Bearer {issuer}'},
+        cookies={},
+        state=SimpleNamespace(),
     )
-    token = asyncio.run(create_browser_token(
-        'server', 'actor', 'actor', 'chat', {'id': 'sid', 'token': 'capability-secret'},
-        request=issuing_request,
-    ))
+    token = asyncio.run(
+        create_browser_token(
+            'server',
+            'actor',
+            'actor',
+            'chat',
+            {'id': 'sid', 'token': 'capability-secret'},
+            request=issuing_request,
+        )
+    )
     ws = SimpleNamespace(
-        accept=AsyncMock(), close=AsyncMock(), headers={},
+        accept=AsyncMock(),
+        close=AsyncMock(),
+        headers={},
         app=SimpleNamespace(state=SimpleNamespace(redis=None)),
     )
     monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
-    monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={'id': 'server'}))
-    monkeypatch.setattr(terminals, 'get_terminal_server_url', lambda connection: 'http://synthetic.invalid')
+    monkeypatch.setattr(terminals, 'find_machine_connection', AsyncMock(return_value={'id': 'server'}))
+    monkeypatch.setattr(terminals, 'get_machine_url', lambda connection: 'http://synthetic.invalid')
     monkeypatch.setattr(auth, 'is_valid_token', AsyncMock(side_effect=[True, False]))
     monkeypatch.setattr(auth.Users, 'get_user_by_id', AsyncMock(return_value=mounted.user))
 
@@ -958,7 +1203,7 @@ def test_open_browser_websocket_closes_after_issuer_revocation(mounted, monkeypa
     async def immediate_sleep(seconds):
         await real_sleep(0)
 
-    monkeypatch.setattr(terminals, 'get_terminal_client', lambda *args, **kwargs: Client())
+    monkeypatch.setattr(terminals, 'get_machine_client', lambda *args, **kwargs: Client())
     monkeypatch.setattr(terminals, 'relay_from_browser', stalled)
     monkeypatch.setattr(terminals, 'relay_to_browser', stalled)
     monkeypatch.setattr(terminals.asyncio, 'sleep', immediate_sleep)
@@ -972,13 +1217,17 @@ def test_open_browser_websocket_closes_after_issuer_revocation(mounted, monkeypa
 @pytest.mark.parametrize('direction', ['client', 'upstream'])
 def test_browser_websocket_does_not_forward_revoked_frame(mounted, monkeypatch, direction):
     import aiohttp
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     ws = SimpleNamespace(
-        accept=AsyncMock(), receive=AsyncMock(side_effect=[
-            {'type': 'websocket.receive', 'text': 'frame'}, {'type': 'websocket.disconnect'}
-        ]),
-        send_text=AsyncMock(), send_bytes=AsyncMock(), close=AsyncMock(), headers={},
+        accept=AsyncMock(),
+        receive=AsyncMock(
+            side_effect=[{'type': 'websocket.receive', 'text': 'frame'}, {'type': 'websocket.disconnect'}]
+        ),
+        send_text=AsyncMock(),
+        send_bytes=AsyncMock(),
+        close=AsyncMock(),
+        headers={},
     )
 
     class Upstream:
@@ -1000,8 +1249,10 @@ def test_browser_websocket_does_not_forward_revoked_frame(mounted, monkeypatch, 
 
     upstream = Upstream()
     if direction == 'upstream':
+
         async def stalled_receive():
             await asyncio.Event().wait()
+
         ws.receive = stalled_receive
 
     class Client:
@@ -1023,10 +1274,10 @@ def test_browser_websocket_does_not_forward_revoked_frame(mounted, monkeypatch, 
 
     data = {'resource': 'browser', 'capability': 'secret', 'relay': {}, 'chat': ''}
     monkeypatch.setattr(terminals, 'browser_access', AsyncMock(side_effect=[(mounted.user, data), HTTPException(401)]))
-    monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={'id': 'server'}))
+    monkeypatch.setattr(terminals, 'find_machine_connection', AsyncMock(return_value={'id': 'server'}))
     monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
-    monkeypatch.setattr(terminals, 'get_terminal_server_url', lambda connection: 'http://synthetic.invalid')
-    monkeypatch.setattr(terminals, 'get_terminal_client', lambda *args, **kwargs: Client())
+    monkeypatch.setattr(terminals, 'get_machine_url', lambda connection: 'http://synthetic.invalid')
+    monkeypatch.setattr(terminals, 'get_machine_client', lambda *args, **kwargs: Client())
     asyncio.run(terminals.browser_ws(ws, 'server', 'sid', 'ticket', 'ws'))
     upstream.send_str.assert_not_awaited()
     ws.send_text.assert_not_awaited()
@@ -1034,7 +1285,7 @@ def test_browser_websocket_does_not_forward_revoked_frame(mounted, monkeypatch, 
 
 @pytest.mark.parametrize('stall', ['handshake', 'authorization'])
 def test_browser_websocket_closes_on_expiry_during_stalled_handshake(mounted, monkeypatch, stall):
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     async def scenario():
         closed = asyncio.Event()
@@ -1064,10 +1315,10 @@ def test_browser_websocket_closes_on_expiry_during_stalled_handshake(mounted, mo
 
         monkeypatch.setattr(terminals, 'browser_access', access)
         monkeypatch.setattr(terminals, 'decode_token', lambda token: {'exp': deadline})
-        monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={'id': 'server'}))
+        monkeypatch.setattr(terminals, 'find_machine_connection', AsyncMock(return_value={'id': 'server'}))
         monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
-        monkeypatch.setattr(terminals, 'get_terminal_server_url', lambda connection: 'http://synthetic.invalid')
-        monkeypatch.setattr(terminals, 'get_terminal_client', lambda *args, **kwargs: Client())
+        monkeypatch.setattr(terminals, 'get_machine_url', lambda connection: 'http://synthetic.invalid')
+        monkeypatch.setattr(terminals, 'get_machine_client', lambda *args, **kwargs: Client())
         task = asyncio.create_task(terminals.browser_ws(ws, 'server', 'sid', 'ticket', 'ws'))
         try:
             await asyncio.wait_for(closed.wait(), timeout=0.8)
@@ -1079,7 +1330,7 @@ def test_browser_websocket_closes_on_expiry_during_stalled_handshake(mounted, mo
 
 
 def test_browser_websocket_cancels_handshake_when_close_stalls(mounted, monkeypatch):
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     async def scenario():
         cancelled = asyncio.Event()
@@ -1104,10 +1355,10 @@ def test_browser_websocket_cancels_handshake_when_close_stalls(mounted, monkeypa
         data = {'resource': 'browser', 'capability': 'secret', 'relay': {}, 'chat': ''}
         monkeypatch.setattr(terminals, 'browser_access', AsyncMock(return_value=(mounted.user, data)))
         monkeypatch.setattr(terminals, 'decode_token', lambda token: {'exp': deadline})
-        monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={'id': 'server'}))
+        monkeypatch.setattr(terminals, 'find_machine_connection', AsyncMock(return_value={'id': 'server'}))
         monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
-        monkeypatch.setattr(terminals, 'get_terminal_server_url', lambda connection: 'http://synthetic.invalid')
-        monkeypatch.setattr(terminals, 'get_terminal_client', lambda *args, **kwargs: Client())
+        monkeypatch.setattr(terminals, 'get_machine_url', lambda connection: 'http://synthetic.invalid')
+        monkeypatch.setattr(terminals, 'get_machine_client', lambda *args, **kwargs: Client())
         task = asyncio.create_task(terminals.browser_ws(ws, 'server', 'sid', 'ticket', 'ws'))
         try:
             await asyncio.wait_for(cancelled.wait(), timeout=0.8)
@@ -1119,7 +1370,7 @@ def test_browser_websocket_cancels_handshake_when_close_stalls(mounted, monkeypa
 
 
 def test_browser_websocket_expires_during_stalled_upstream_teardown(mounted, monkeypatch):
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     async def scenario():
         teardown = asyncio.Event()
@@ -1163,10 +1414,10 @@ def test_browser_websocket_expires_during_stalled_upstream_teardown(mounted, mon
         data = {'resource': 'browser', 'capability': 'secret', 'relay': {}, 'chat': ''}
         monkeypatch.setattr(terminals, 'browser_access', AsyncMock(return_value=(mounted.user, data)))
         monkeypatch.setattr(terminals, 'decode_token', lambda token: {'exp': deadline})
-        monkeypatch.setattr(terminals, 'find_terminal_connection', AsyncMock(return_value={'id': 'server'}))
+        monkeypatch.setattr(terminals, 'find_machine_connection', AsyncMock(return_value={'id': 'server'}))
         monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
-        monkeypatch.setattr(terminals, 'get_terminal_server_url', lambda connection: 'http://synthetic.invalid')
-        monkeypatch.setattr(terminals, 'get_terminal_client', lambda *args, **kwargs: Client())
+        monkeypatch.setattr(terminals, 'get_machine_url', lambda connection: 'http://synthetic.invalid')
+        monkeypatch.setattr(terminals, 'get_machine_client', lambda *args, **kwargs: Client())
         task = asyncio.create_task(terminals.browser_ws(ws, 'server', 'sid', 'ticket', 'ws'))
         try:
             await asyncio.wait_for(teardown.wait(), timeout=0.2)
@@ -1179,7 +1430,7 @@ def test_browser_websocket_expires_during_stalled_upstream_teardown(mounted, mon
 
 
 def test_browser_websocket_does_not_connect_after_initial_lookup_outlives_token(mounted, monkeypatch):
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     async def scenario():
         ws = SimpleNamespace(accept=AsyncMock(), close=AsyncMock(), headers={})
@@ -1193,10 +1444,10 @@ def test_browser_websocket_does_not_connect_after_initial_lookup_outlives_token(
         client = MagicMock(side_effect=RuntimeError('unexpected upstream connection'))
         monkeypatch.setattr(terminals, 'browser_access', AsyncMock(return_value=(mounted.user, data)))
         monkeypatch.setattr(terminals, 'decode_token', lambda token: {'exp': deadline})
-        monkeypatch.setattr(terminals, 'find_terminal_connection', lookup)
+        monkeypatch.setattr(terminals, 'find_machine_connection', lookup)
         monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', True)
-        monkeypatch.setattr(terminals, 'get_terminal_server_url', lambda connection: 'http://synthetic.invalid')
-        monkeypatch.setattr(terminals, 'get_terminal_client', client)
+        monkeypatch.setattr(terminals, 'get_machine_url', lambda connection: 'http://synthetic.invalid')
+        monkeypatch.setattr(terminals, 'get_machine_client', client)
         await terminals.browser_ws(ws, 'server', 'sid', 'ticket', 'ws')
         client.assert_not_called()
 
@@ -1208,28 +1459,54 @@ def test_tether_handshake_audits_verified_actor_without_credentials(mounted, mon
     from open_webui.routers import tether
 
     hello = {
-        'type': 'hello', 'version': 1, 'token': 'token-secret',
-        'connection_id': 'aaf5bedc-1d3f-4f4d-a19c-9810d35518b9', 'name': 'device-secret',
+        'type': 'hello',
+        'version': 1,
+        'token': 'token-secret',
+        'connection_id': 'aaf5bedc-1d3f-4f4d-a19c-9810d35518b9',
+        'name': 'device-secret',
     }
     ws = SimpleNamespace(
-        accept=AsyncMock(), close=AsyncMock(), receive_text=AsyncMock(return_value=json.dumps(hello)),
-        receive=AsyncMock(return_value={'type': 'websocket.disconnect'}), send_json=AsyncMock(),
-        app=SimpleNamespace(state=SimpleNamespace(redis=None)), headers={'X-Request-ID': 'request-4'},
+        accept=AsyncMock(),
+        close=AsyncMock(),
+        receive_text=AsyncMock(return_value=json.dumps(hello)),
+        receive=AsyncMock(return_value={'type': 'websocket.disconnect'}),
+        send_json=AsyncMock(),
+        app=SimpleNamespace(state=SimpleNamespace(redis=None)),
+        headers={'X-Request-ID': 'request-4'},
     )
-    monkeypatch.setattr(tether, 'get_verified_user_by_token', AsyncMock(return_value=mounted.user if authorized else None))
+    monkeypatch.setattr(
+        tether, 'get_verified_user_by_token', AsyncMock(return_value=mounted.user if authorized else None)
+    )
     monkeypatch.setattr(tether, 'decode_token', lambda token: {'id': 'actor', 'sid': 'session', 'typ': 'session'})
-    monkeypatch.setattr(tether.AuthSessions, 'get', AsyncMock(return_value=SimpleNamespace(
-        id='session', user_id='actor', refresh_token_id='refresh-secret',
-    )))
+    monkeypatch.setattr(
+        tether.AuthSessions,
+        'get',
+        AsyncMock(
+            return_value=SimpleNamespace(
+                id='session',
+                user_id='actor',
+                refresh_token_id='refresh-secret',
+            )
+        ),
+    )
     monkeypatch.setattr(tether, 'changed', AsyncMock())
-    monkeypatch.setattr(tether, 'hub', SimpleNamespace(
-        start=AsyncMock(), worker='worker', connections={}, redis=None,
-        key=lambda *args: 'unused', streams={},
-    ))
+    monkeypatch.setattr(
+        tether,
+        'hub',
+        SimpleNamespace(
+            start=AsyncMock(),
+            worker='worker',
+            connections={},
+            redis=None,
+            key=lambda *args: 'unused',
+            streams={},
+        ),
+    )
 
     asyncio.run(tether.connect(ws))
     events = [
-        record.getMessage() for record in mounted.logs.records
+        record.getMessage()
+        for record in mounted.logs.records
         if record.name == 'open_webui.access' and 'action=TETHER_CONNECT |' in record.getMessage()
     ]
     assert len(events) == 1
@@ -1251,12 +1528,15 @@ def test_tether_handshake_reports_client_abort_as_failure(mounted, monkeypatch, 
         'internal': RuntimeError('internal-secret'),
     }[kind]
     ws = SimpleNamespace(
-        accept=AsyncMock(), close=AsyncMock(), receive_text=AsyncMock(side_effect=error),
+        accept=AsyncMock(),
+        close=AsyncMock(),
+        receive_text=AsyncMock(side_effect=error),
         headers={'X-Request-ID': 'request-4'},
     )
     asyncio.run(tether.connect(ws))
     events = [
-        record.getMessage() for record in mounted.logs.records
+        record.getMessage()
+        for record in mounted.logs.records
         if record.name == 'open_webui.access' and 'action=TETHER_CONNECT |' in record.getMessage()
     ]
     assert len(events) == 1
@@ -1265,26 +1545,41 @@ def test_tether_handshake_reports_client_abort_as_failure(mounted, monkeypatch, 
     assert '-secret' not in events[0]
 
 
-@pytest.mark.parametrize('hello', [
-    [],
-    {'type': 'hello', 'version': 1, 'token': 'token-secret'},
-    {'type': 'hello', 'version': 1, 'token': 'token-secret', 'connection_id': None},
-])
+@pytest.mark.parametrize(
+    'hello',
+    [
+        [],
+        {'type': 'hello', 'version': 1, 'token': 'token-secret'},
+        {'type': 'hello', 'version': 1, 'token': 'token-secret', 'connection_id': None},
+    ],
+)
 def test_tether_invalid_hello_shape_is_client_failure(mounted, monkeypatch, hello):
     from open_webui.routers import tether
 
     ws = SimpleNamespace(
-        accept=AsyncMock(), close=AsyncMock(), receive_text=AsyncMock(return_value=json.dumps(hello)),
-        app=SimpleNamespace(state=SimpleNamespace(redis=None)), headers={},
+        accept=AsyncMock(),
+        close=AsyncMock(),
+        receive_text=AsyncMock(return_value=json.dumps(hello)),
+        app=SimpleNamespace(state=SimpleNamespace(redis=None)),
+        headers={},
     )
     monkeypatch.setattr(tether, 'get_verified_user_by_token', AsyncMock(return_value=mounted.user))
     monkeypatch.setattr(tether, 'decode_token', lambda token: {'id': 'actor', 'sid': 'session', 'typ': 'session'})
-    monkeypatch.setattr(tether.AuthSessions, 'get', AsyncMock(return_value=SimpleNamespace(
-        id='session', user_id='actor', refresh_token_id='refresh',
-    )))
+    monkeypatch.setattr(
+        tether.AuthSessions,
+        'get',
+        AsyncMock(
+            return_value=SimpleNamespace(
+                id='session',
+                user_id='actor',
+                refresh_token_id='refresh',
+            )
+        ),
+    )
     asyncio.run(tether.connect(ws))
     events = [
-        record.getMessage() for record in mounted.logs.records
+        record.getMessage()
+        for record in mounted.logs.records
         if record.name == 'open_webui.access' and 'action=TETHER_CONNECT |' in record.getMessage()
     ]
     assert len(events) == 1 and 'outcome=failure |' in events[0]
@@ -1297,27 +1592,43 @@ def test_refresh_session_audits_actor_only_after_session_validation(mounted, mon
     from open_webui.models.auth_sessions import AuthSessionModel
     from open_webui.routers import sessions
 
-    token = auth.create_token({
-        'id': mounted.user.id, 'sid': 'session', 'typ': 'refresh',
-        'auth_time': int(time.time()), 'auth_method': 'password', 'session_stamp': 'stamp',
-    }, timedelta(minutes=5))
+    token = auth.create_token(
+        {
+            'id': mounted.user.id,
+            'sid': 'session',
+            'typ': 'refresh',
+            'auth_time': int(time.time()),
+            'auth_method': 'password',
+            'session_stamp': 'stamp',
+        },
+        timedelta(minutes=5),
+    )
     claims = auth.decode_token(token)
     request_id = '7fe5e2ff-bad6-4d58-b0d7-87e0a573e68d'
     retry = {
-        'token_hash': sessions.digest(token), 'request_hash': sessions.digest(request_id),
+        'token_hash': sessions.digest(token),
+        'request_hash': sessions.digest(request_id),
         'issued_at': int(time.time()),
     }
     row = AuthSessionModel(
-        id='session', user_id=mounted.user.id, refresh_token_id=claims['jti'] if case == 'rotated' else 'revoked',
+        id='session',
+        user_id=mounted.user.id,
+        refresh_token_id=claims['jti'] if case == 'rotated' else 'revoked',
         data={'name': 'device-secret', **({'refresh_retry': retry} if case == 'retry' else {})},
-        created_at=1, updated_at=1, expires_at=int(time.time()) + 600,
+        created_at=1,
+        updated_at=1,
+        expires_at=int(time.time()) + 600,
     )
     monkeypatch.setattr(sessions, 'throttle', AsyncMock())
     monkeypatch.setattr(sessions, 'is_valid_token', AsyncMock(return_value=True))
     other = mounted.user.model_copy(update={'id': 'other', 'email': 'other@example.com'})
-    monkeypatch.setattr(sessions.Users, 'get_user_by_id', AsyncMock(
-        side_effect=lambda user_id: other if user_id == 'other' else mounted.user,
-    ))
+    monkeypatch.setattr(
+        sessions.Users,
+        'get_user_by_id',
+        AsyncMock(
+            side_effect=lambda user_id: other if user_id == 'other' else mounted.user,
+        ),
+    )
     monkeypatch.setattr(auth, 'is_valid_token', AsyncMock(return_value=True))
     monkeypatch.setattr(sessions.AuthSessions, 'get', AsyncMock(return_value=row))
     monkeypatch.setattr(sessions.AuthSessions, 'change', AsyncMock(return_value=True))
@@ -1325,7 +1636,10 @@ def test_refresh_session_audits_actor_only_after_session_validation(mounted, mon
 
     ambient = auth.create_token({'id': 'other'}, timedelta(minutes=5))
     response = _audit_wrapped_request(
-        mounted, monkeypatch, 'POST', '/api/v1/auths/sessions/refresh',
+        mounted,
+        monkeypatch,
+        'POST',
+        '/api/v1/auths/sessions/refresh',
         {'refresh_token': token, 'request_id': request_id},
         headers={'Authorization': f'Bearer {ambient}'} if case == 'revoked' else None,
         authenticated=False,
@@ -1333,7 +1647,8 @@ def test_refresh_session_audits_actor_only_after_session_validation(mounted, mon
     valid_session = case != 'revoked'
     assert response.status_code == (200 if valid_session else 401)
     events = [
-        record.getMessage() for record in mounted.logs.records
+        record.getMessage()
+        for record in mounted.logs.records
         if record.name == 'open_webui.access' and 'action=AUTH_CLIENT_SESSION_REFRESH |' in record.getMessage()
     ]
     assert len(events) == 1
@@ -1357,17 +1672,32 @@ def test_session_exchange_audits_actor_only_after_code_consumption(mounted, monk
     session_id = 'aaf5bedc-1d3f-4f4d-a19c-9810d35518b9'
     verifier = 'x' * 43
     redirect_uri = 'http://127.0.0.1:12345/'
-    token = auth.create_token({
-        'id': mounted.user.id, 'sid': session_id, 'typ': 'session_code',
-        'auth_time': int(time.time()), 'auth_method': 'password', 'session_stamp': 'stamp',
-    }, timedelta(minutes=5))
+    token = auth.create_token(
+        {
+            'id': mounted.user.id,
+            'sid': session_id,
+            'typ': 'session_code',
+            'auth_time': int(time.time()),
+            'auth_method': 'password',
+            'session_stamp': 'stamp',
+        },
+        timedelta(minutes=5),
+    )
     row = AuthSessionModel(
-        id=session_id, user_id=mounted.user.id, refresh_token_id=None, created_at=1, updated_at=1,
+        id=session_id,
+        user_id=mounted.user.id,
+        refresh_token_id=None,
+        created_at=1,
+        updated_at=1,
         expires_at=int(time.time()) + 600,
-        data={'name': 'device-secret', 'authorization': {
-            'code_hash': sessions.digest(token), 'redirect_uri': redirect_uri,
-            'code_challenge': sessions.challenge(verifier),
-        }},
+        data={
+            'name': 'device-secret',
+            'authorization': {
+                'code_hash': sessions.digest(token),
+                'redirect_uri': redirect_uri,
+                'code_challenge': sessions.challenge(verifier),
+            },
+        },
     )
     monkeypatch.setattr(sessions, 'throttle', AsyncMock())
     monkeypatch.setattr(sessions, 'is_valid_token', AsyncMock(return_value=True))
@@ -1375,12 +1705,23 @@ def test_session_exchange_audits_actor_only_after_code_consumption(mounted, monk
     monkeypatch.setattr(sessions.AuthSessions, 'get', AsyncMock(return_value=row))
     monkeypatch.setattr(sessions.AuthSessions, 'change', AsyncMock(return_value=consumed))
     monkeypatch.setattr(sessions, 'idle_expiry', AsyncMock(return_value=int(time.time()) + 600))
-    response = _audit_wrapped_request(mounted, monkeypatch, 'POST', '/api/v1/auths/sessions/exchange', {
-        'session_id': session_id, 'code': token, 'code_verifier': verifier, 'redirect_uri': redirect_uri,
-    }, authenticated=False)
+    response = _audit_wrapped_request(
+        mounted,
+        monkeypatch,
+        'POST',
+        '/api/v1/auths/sessions/exchange',
+        {
+            'session_id': session_id,
+            'code': token,
+            'code_verifier': verifier,
+            'redirect_uri': redirect_uri,
+        },
+        authenticated=False,
+    )
     assert response.status_code == (200 if consumed else 401)
     events = [
-        record.getMessage() for record in mounted.logs.records
+        record.getMessage()
+        for record in mounted.logs.records
         if record.name == 'open_webui.access' and 'action=AUTH_CLIENT_SESSION_EXCHANGE |' in record.getMessage()
     ]
     assert len(events) == 1
@@ -1396,7 +1737,7 @@ def test_session_exchange_audits_actor_only_after_code_consumption(mounted, monk
 
 
 def test_audit_omits_oidc_assurance_without_verified_login_claims(mounted, monkeypatch):
-    from open_webui.routers import terminals
+    from open_webui.routers import machines as terminals
 
     async def identity(request: Request):
         request.state.user = mounted.user
@@ -1404,13 +1745,23 @@ def test_audit_omits_oidc_assurance_without_verified_login_claims(mounted, monke
 
     monkeypatch.setitem(app.dependency_overrides, auth.get_verified_user, identity)
     monkeypatch.setattr(terminals, 'ENABLE_TOOL_SERVERS', False)
-    monkeypatch.setattr(access_log, '_resolve_user_context', AsyncMock(return_value=access_log._UserContext(
-        mounted.user.email, 'wrong-provider-sub', 'wrong-provider-mfa', mounted.user.role,
-    )))
-    response = _audit_wrapped_request(mounted, monkeypatch, 'GET', '/api/v1/terminals/', None)
+    monkeypatch.setattr(
+        access_log,
+        '_resolve_user_context',
+        AsyncMock(
+            return_value=access_log._UserContext(
+                mounted.user.email,
+                'wrong-provider-sub',
+                'wrong-provider-mfa',
+                mounted.user.role,
+            )
+        ),
+    )
+    response = _audit_wrapped_request(mounted, monkeypatch, 'GET', '/api/v1/machines/', None)
     assert response.status_code == 200
     event = next(
-        record.getMessage() for record in mounted.logs.records
+        record.getMessage()
+        for record in mounted.logs.records
         if record.name == 'open_webui.access' and 'action=TERMINAL_LIST_READ |' in record.getMessage()
     )
     assert 'oidc_sub=- | mfa=- |' in event
@@ -1966,7 +2317,9 @@ def test_mounted_trusted_oidc_state_is_still_bounded_and_allowlisted(mounted, mo
         ('POST', '/api/v1/comments/comment-target/replies'),
         ('GET', '/api/v1/notifications/inbox'),
         ('POST', '/api/v1/knowledge/kb-target/files/validate'),
-        ('POST', '/api/v1/terminals/server/browser/view/sid/ticket-secret/resource'),
+        ('POST', '/api/v1/machines/server/browser/view/sid/ticket-secret/resource'),
+        ('POST', '/api/v1/machines/ssh/authorize'),
+        ('GET', '/api/v1/machines/managed/machine-target/logs'),
     ],
 )
 def test_upstream_audit_protects_both_payloads_but_retains_event(monkeypatch, level, status, method, path):
@@ -2157,7 +2510,9 @@ def test_truncated_api_key_response_never_reaches_audit_log(monkeypatch):
         async def send(message):
             pass
 
-        await audit.AuditLoggingMiddleware(endpoint, audit_level=audit.AuditLevel.REQUEST_RESPONSE)(scope, receive, send)
+        await audit.AuditLoggingMiddleware(endpoint, audit_level=audit.AuditLevel.REQUEST_RESPONSE)(
+            scope, receive, send
+        )
 
     asyncio.run(scenario())
     assert len(entries) == 1
@@ -2186,8 +2541,14 @@ def test_new_sensitive_operations_do_not_capture_bodies(monkeypatch, path):
 
     async def scenario():
         scope = {
-            'type': 'http', 'method': 'POST', 'path': path, 'query_string': b'', 'headers': [],
-            'scheme': 'http', 'server': ('testserver', 80), 'client': ('127.0.0.1', 1234),
+            'type': 'http',
+            'method': 'POST',
+            'path': path,
+            'query_string': b'',
+            'headers': [],
+            'scheme': 'http',
+            'server': ('testserver', 80),
+            'client': ('127.0.0.1', 1234),
             'state': {'token': SimpleNamespace(credentials='token-secret')},
         }
 
@@ -2197,7 +2558,9 @@ def test_new_sensitive_operations_do_not_capture_bodies(monkeypatch, path):
         async def send(message):
             pass
 
-        await audit.AuditLoggingMiddleware(endpoint, audit_level=audit.AuditLevel.REQUEST_RESPONSE)(scope, receive, send)
+        await audit.AuditLoggingMiddleware(endpoint, audit_level=audit.AuditLevel.REQUEST_RESPONSE)(
+            scope, receive, send
+        )
 
     asyncio.run(scenario())
     assert len(entries) == 1

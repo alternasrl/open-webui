@@ -97,7 +97,7 @@ def test_single_head_and_published_parents_unchanged():
             assert published[revision] == parents, f'divergent published parent: {revision}'
         published[revision] = parents
     for sha in (UPSTREAM_V0124, FORK_PUBLISHED, 'c38885a1a737da4968f157092f304f3b5481d0bf',
-                '0666e59d26a4d056e0bacee41742486badd71cf8'):
+                '0666e59d26a4d056e0bacee41742486badd71cf8', '926f826eaef6179c092a936eede6c7363e425975'):
         for revision, parents in _published_graph(sha).items():
             assert published.setdefault(revision, parents) == parents, f'divergent published parent: {revision}'
     graph = {}
@@ -129,11 +129,12 @@ def test_single_head_and_published_parents_unchanged():
     heads = set(graph) - parents
     assert len(heads) == 1, f'expected one head, got {sorted(heads)}'
     head = heads.pop()
-    assert head == '7d1e8a4c923b'
-    assert set(graph) - set(published) == {'3a9d5e7c1b42', '5b7c9e2f4a61', '7d1e8a4c923b'}
+    assert head == '6f3a5b7c9d01'
+    assert set(graph) - set(published) == {'3a9d5e7c1b42', '5b7c9e2f4a61', '7d1e8a4c923b', head}
     assert graph['3a9d5e7c1b42'] == (UPSTREAM_V0124_HEAD, FORK_PUBLISHED_HEAD)
     assert graph['5b7c9e2f4a61'] == ('3a9d5e7c1b42', 'e42c8f710a36')
-    assert graph[head] == ('5b7c9e2f4a61', '9f6c2a8d1b43')
+    assert graph['7d1e8a4c923b'] == ('5b7c9e2f4a61', '9f6c2a8d1b43')
+    assert graph[head] == ('7d1e8a4c923b', '5e7a2c9d4b13')
     assert graph[FORK_PUBLISHED_HEAD] == (FORK_HEAD, UPSTREAM_HEAD)
     assert _scripts().get_heads() == [head]
     merge = _scripts().get_revision(head).module
@@ -362,6 +363,67 @@ def test_upgrade_from_upstream_head(tmp_path):
 
 def test_empty_database_upgrade(tmp_path):
     _exercise_upgrade(f'sqlite:///{tmp_path / "empty.db"}', None)
+
+
+def test_chat_migration_resumes_after_interrupted_batch_without_duplicates(tmp_path):
+    url = f'sqlite:///{tmp_path / "interrupted.db"}'
+    _upgrade(url, 'd2f86c0b41ae')
+    engine = sa.create_engine(url)
+    try:
+        with engine.begin() as connection:
+            chat = _table(connection, 'chat')
+            for index in range(101):
+                connection.execute(chat.insert().values(
+                    id=f'chat-{index:03d}',
+                    user_id='sentinel-user',
+                    title='sentinel',
+                    created_at=1700000000,
+                    updated_at=1700000000,
+                    chat={'history': {'currentId': 'reply', 'messages': {
+                        'question': {'id': 'question', 'role': 'user', 'content': 'Question',
+                                     'timestamp': 1700000001},
+                        'reply': {'id': 'reply', 'parentId': 'question', 'role': 'assistant',
+                                  'content': 'Answer', 'timestamp': 1700000002},
+                    }}},
+                ))
+            connection.exec_driver_sql(
+                "CREATE TRIGGER interrupt_chat_conversion BEFORE INSERT ON chat_message "
+                "WHEN NEW.chat_id = 'chat-100' BEGIN SELECT RAISE(ABORT, 'synthetic-migration-stop'); END"
+            )
+
+        with pytest.raises(AssertionError, match='synthetic-migration-stop'):
+            _upgrade(url, 'head')
+        with engine.begin() as connection:
+            assert connection.execute(sa.text('SELECT COUNT(*) FROM chat_message')).scalar_one() == 200
+            first = connection.execute(sa.select(chat.c.chat).where(chat.c.id == 'chat-000')).scalar_one()
+            last = connection.execute(sa.select(chat.c.chat).where(chat.c.id == 'chat-100')).scalar_one()
+            assert 'history' not in first
+            assert 'history' in last
+            connection.exec_driver_sql('DROP TRIGGER interrupt_chat_conversion')
+
+        _upgrade(url, 'head')
+        _upgrade(url, 'head')
+        with engine.connect() as connection:
+            messages = _table(connection, 'chat_message')
+            assert connection.execute(sa.select(sa.func.count()).select_from(messages)).scalar_one() == 202
+            for index in range(101):
+                chat_id = f'chat-{index:03d}'
+                rows = connection.execute(
+                    sa.select(messages.c.id, messages.c.parent_id, messages.c.content, messages.c.created_at)
+                    .where(messages.c.chat_id == chat_id)
+                    .order_by(messages.c.created_at)
+                ).all()
+                assert rows == [
+                    (f'{chat_id}-question', None, 'Question', 1700000001),
+                    (f'{chat_id}-reply', 'question', 'Answer', 1700000002),
+                ]
+                row = connection.execute(
+                    sa.select(chat.c.chat, chat.c.current_message_id).where(chat.c.id == chat_id)
+                ).one()
+                assert 'history' not in row.chat
+                assert row.current_message_id == 'reply'
+    finally:
+        engine.dispose()
 
 
 def test_startup_migration_failure_is_not_swallowed(tmp_path):

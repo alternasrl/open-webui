@@ -173,8 +173,10 @@ class Instrumentor(BaseInstrumentor):
 
     def _instrument(self, **kwargs):
         excluded = os.getenv('OTEL_PYTHON_FASTAPI_EXCLUDED_URLS', os.getenv('OTEL_PYTHON_EXCLUDED_URLS', ''))
-        browser_paths = r'/api/v1/terminals/[^/]+/browser/view/'
-        FastAPIInstrumentor.instrument_app(app=self.app, excluded_urls=','.join(filter(None, (excluded, browser_paths))))
+        browser_paths = r'/api/v1/machines/[^/]+/browser/view/'
+        FastAPIInstrumentor.instrument_app(
+            app=self.app, excluded_urls=','.join(filter(None, (excluded, browser_paths)))
+        )
         SQLAlchemyInstrumentor().instrument(engine=self.db_engine)
         RedisInstrumentor().instrument(request_hook=redis_request_hook)
         RequestsInstrumentor().instrument(request_hook=requests_hook, response_hook=response_hook)

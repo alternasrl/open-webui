@@ -50,7 +50,7 @@ def classify(method: str, path: str):
         ('POST', '/api/v1/models/model/update/version', ('model', None)),
         ('POST', '/api/v1/auths/mfa/verify', ('mfa', None)),
         ('DELETE', '/api/v1/functions/id/function|injected/history/revision', ('function', 'function%7Cinjected')),
-        ('POST', '/api/v1/terminals/server/chats/chat-id/command', ('terminal_chat', 'chat-id')),
+        ('POST', '/api/v1/machines/server/chats/chat-id/command', ('terminal_chat', 'chat-id')),
         ('PATCH', '/api/v1/apps/app|id', ('app', 'app%7Cid')),
         ('POST', '/api/v1/apps/manifest/preview', (None, None)),
         ('POST', '/api/v1/channels/webhooks/webhook-id/token-secret', ('channel_webhook', 'webhook-id')),
@@ -61,7 +61,7 @@ def test_v0120_event_objects_have_only_sanitized_identifiers(method, path, expec
 
 
 def test_terminal_browser_proxy_path_never_becomes_a_resource_id():
-    path = '/api/v1/terminals/server/browser/view/sid/ticket-secret/files/private-content-secret'
+    path = '/api/v1/machines/server/browser/view/sid/ticket-secret/files/private-content-secret'
     assert _extract_event_object_ref('GET', path) == (None, None)
 
 
@@ -598,10 +598,11 @@ class TestNis2SecurityActionsSet:
     ('method', 'path', 'expected'),
     [
         ('DELETE', '/api/v1/auths/sessions/session-1', ('auth_session', 'session-1')),
-        ('PATCH', '/api/v1/terminals/templates/template-1', ('terminal_template', 'template-1')),
-        ('POST', '/api/v1/terminals/templates/template-1/restart', ('terminal_template', 'template-1')),
+        ('PATCH', '/api/v1/machines/templates/template-1', ('terminal_template', 'template-1')),
+        ('POST', '/api/v1/machines/templates/template-1/restart', ('terminal_template', 'template-1')),
+        ('POST', '/api/v1/machines/managed/machine-1/configure', ('machine', 'machine-1')),
         ('POST', '/api/v1/auths/sessions/refresh', (None, None)),
-        ('GET', '/api/v1/terminals/templates/connections', (None, None)),
+        ('GET', '/api/v1/machines/templates/connections', (None, None)),
     ],
 )
 def test_session_and_template_audit_targets(method, path, expected):
@@ -613,10 +614,10 @@ def test_session_and_template_audit_targets(method, path, expected):
 def test_browser_root_uses_specific_audit_route_without_token():
     from open_webui.middleware.audit_routes import audit_route_template, match_route_policy
 
-    path = '/api/v1/terminals/server/browser/view/files/ticket-secret/'
+    path = '/api/v1/machines/server/browser/view/files/ticket-secret/'
     assert match_route_policy('GET', path).action == 'TERMINAL_BROWSER_READ'
     assert audit_route_template('GET', path) == (
-        '/api/v1/terminals/{server_id}/browser/view/{sid}/{browser_token}/{path:path}'
+        '/api/v1/machines/{server_id}/browser/view/{sid}/{browser_token}/{path:path}'
     )
 
 
